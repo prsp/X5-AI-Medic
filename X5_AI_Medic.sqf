@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.10
+    X5 AI MEDIC V6.2.11
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -81,11 +81,11 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.10 - Revive / Heal Visual Medical Debris
+// V6.2.11 - Revive / Heal Visual Medical Debris
 X5_ENABLE_REVIVE_DEBRIS = true;
 X5_DROP_FIRST_AID_ON_REVIVE = true;
 X5_REVIVE_DEBRIS_ITEM = "FirstAidKit"; // Legacy compatibility; no inventory item is spawned.
-X5_REVIVE_DEBRIS_MODEL = getText (configFile >> "CfgWeapons" >> "FirstAidKit" >> "model");
+X5_REVIVE_DEBRIS_MODEL = "MedicalGarbage_01_1x1_v2_F";
 X5_REVIVE_DEBRIS_LIFETIME = 90;
 X5_REVIVE_DEBRIS_RADIUS = 0.6;
 
@@ -370,99 +370,38 @@ X5_fnc_playDownedCry = {
         _createdProps pushBack _blood;
     };
 
-    // 2. Visual medical equipment.
-    // These are SIMPLE OBJECTS only: they have no inventory cargo
-    // and cannot be picked up as FirstAidKit / Medikit items.
-    //
-    // Resolve the actual vanilla item model from CfgWeapons instead
-    // of hard-coding a model path. This avoids relying on a fragile
-    // guessed path and keeps the visual tied to the current game config.
-    private _firstAidModel =
-        getText (
-            configFile >>
-            "CfgWeapons" >>
-            "FirstAidKit" >>
-            "model"
-        );
+    // 2. Medical garbage visual prop.
+    // MedicalGarbage is a decorative world object, not an inventory item.
+    // It provides a much clearer treatment aftermath than a flat FirstAidKit model.
+    private _garbageClass = "MedicalGarbage_01_1x1_v2_F";
 
-    private _medikitModel =
-        getText (
-            configFile >>
-            "CfgWeapons" >>
-            "Medikit" >>
-            "model"
-        );
-
-    if (_firstAidModel == "") then {
-        _firstAidModel = X5_REVIVE_DEBRIS_MODEL;
-    };
-
-    // Place props relative to the casualty, using terrain height in ASL.
-    // The small positive Z offset keeps the model from being buried.
-    private _propData = [
-        [
-            0.38,
-            0.22,
-            0.08,
-            _firstAidModel
-        ],
-        [
-            -0.32,
-            0.30,
-            0.08,
-            _firstAidModel
-        ]
+    private _garbPos = _basePos vectorAdd [
+        -0.45 + (random 0.9),
+        -0.45 + (random 0.9),
+        0.02
     ];
 
-    if (_medikitModel != "") then {
-        _propData pushBack [
-            0.25,
-            -0.38,
-            0.09,
-            _medikitModel
+    private _garbage = createVehicle [
+        _garbageClass,
+        _garbPos,
+        [],
+        0,
+        "CAN_COLLIDE"
+    ];
+
+    if (!isNull _garbage) then {
+        _garbage setPosATL [
+            _garbPos select 0,
+            _garbPos select 1,
+            0.02
         ];
+
+        _garbage setVectorUp (surfaceNormal _garbPos);
+        _garbage setDir (random 360);
+        _garbage enableSimulationGlobal false;
+
+        _createdProps pushBack _garbage;
     };
-
-    {
-        _x params [
-            "_dx",
-            "_dy",
-            "_dz",
-            "_model"
-        ];
-
-        private _px =
-            (_basePos select 0) + _dx;
-
-        private _py =
-            (_basePos select 1) + _dy;
-
-        private _terrainASL =
-            getTerrainHeightASL [
-                _px,
-                _py
-            ];
-
-        private _propPosASL = [
-            _px,
-            _py,
-            _terrainASL + _dz
-        ];
-
-        private _prop =
-            createSimpleObject [
-                _model,
-                _propPosASL
-            ];
-
-        if (!isNull _prop) then {
-            _prop setDir (random 360);
-            _prop setVectorUp (surfaceNormal [_px, _py]);
-
-            _createdProps pushBack _prop;
-        };
-
-    } forEach _propData;
 
     // Auto-cleanup so medical traces do not permanently accumulate.
     [
@@ -478,10 +417,6 @@ X5_fnc_playDownedCry = {
                 deleteVehicle _x;
             };
         } forEach _props;
-    };
-};
-
-rEach _props;
     };
 };
 
@@ -3530,5 +3465,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.10 initialized."
+    "X5 AI Medic V6.2.11 initialized."
 ] call X5_fnc_debug;
