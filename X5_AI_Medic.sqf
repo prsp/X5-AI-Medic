@@ -41,6 +41,8 @@ X5_ALLOW_PLAYER_SUICIDE = true;
 X5_ALLOW_CALL_MEDIC = true;
 X5_CALL_MEDIC_RADIUS = 150;
 X5_CALL_MEDIC_COOLDOWN = 15;
+X5_CALL_MEDIC_DIK = 36;        // [J]
+X5_CALL_MEDIC_KEY_LABEL = "J";
 
 X5_ENABLE_DOWNED_CRIES = true;
 X5_DOWNED_CRY_MIN_DELAY = 3;
@@ -1105,7 +1107,8 @@ X5_fnc_downedHUDLoop = {
         if (X5_ALLOW_CALL_MEDIC) then {
 
             _hintLines pushBack format [
-                "<t size='1.0' color='#5BC0DE'>Press <t color='#FFFFFF' font='PuristaBold'>[ H ]</t> : Call Medic (%1m)</t>",
+                "<t size='1.0' color='#5BC0DE'>Press <t color='#FFFFFF' font='PuristaBold'>[ %1 ]</t> : Call Medic (%2m)</t>",
+                X5_CALL_MEDIC_KEY_LABEL,
                 X5_CALL_MEDIC_RADIUS
             ];
         };
@@ -1185,8 +1188,8 @@ X5_fnc_initDownedKeybinds = {
 
                     switch (_dikCode) do {
 
-                        // [H] -> Call Medic
-                        case 35: {
+                        // [J] -> Call Medic
+                        case X5_CALL_MEDIC_DIK: {
 
                             if (X5_ALLOW_CALL_MEDIC) then {
 
