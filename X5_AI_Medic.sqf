@@ -2705,19 +2705,9 @@ X5_fnc_initDowned3DIcons = {
                         false
                     ];
 
+                // V6.2.7 - Downed icon stays red while the unit is down.
                 private _color =
-                    [1, 0.25, 0.25, 0.92];
-
-                if (_isReviving) then {
-                    _color =
-                        [0.3, 1, 0.3, 0.92];
-
-                } else {
-                    if (_isStabilized) then {
-                        _color =
-                            [1, 0.85, 0.25, 0.92];
-                    };
-                };
+                    [1, 0.18, 0.18, 0.95];
 
                 private _icon =
                     "\a3\ui_f\data\igui\cfg\revive\overlayicons\u100_ca.paa";
