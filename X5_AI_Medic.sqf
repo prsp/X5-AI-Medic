@@ -527,45 +527,23 @@ X5_fnc_setDowned = {
 
 X5_fnc_clearDowned = {
     params ["_unit"];
-
     if (isNull _unit || {!alive _unit}) exitWith {};
-
-    if (!local _unit) exitWith {
-        [_unit] remoteExecCall [
-            "X5_fnc_clearDowned",
-            _unit
-        ];
-    };
-
-    // ========================================================
-    // CLEAR DOWNED STATE
-    // ========================================================
+    if (!local _unit) exitWith { [_unit] remoteExecCall ["X5_fnc_clearDowned", _unit]; };
 
     _unit setVariable ["X5_downed", false, true];
     _unit setVariable ["X5_stabilized", false, true];
     _unit setVariable ["X5_beingRevived", false, true];
     _unit setVariable ["X5_reviver", objNull, true];
-
     _unit setVariable ["X5_beingDragged", false, true];
     _unit setVariable ["X5_dragger", objNull, true];
-
     _unit setVariable ["X5_bleedoutEnd", -1, true];
     _unit setVariable ["X5_nextCryTime", -1, true];
-
     detach _unit;
 
-    // ========================================================
-    // RESTORE UNIT CONTROL
-    // ========================================================
-
-    // Prevent an immediate damage event from interrupting
-    // the recovery sequence.
-    _unit allowDamage false;
-
     _unit setUnconscious false;
-
+    _unit allowDamage true;
     _unit setCaptive false;
-
+    _unit setDamage 0;
     _unit enableAI "ANIM";
     _unit enableAI "MOVE";
     _unit enableAI "PATH";
@@ -573,109 +551,24 @@ X5_fnc_clearDowned = {
     _unit enableAI "AUTOTARGET";
     _unit enableAI "RADIOPROTOCOL";
 
-    _unit setUnitPos "AUTO";
-
-    // Break any stop/movement lock left behind
-    // by the downed state.
-    doStop _unit;
-
-    // ========================================================
-    // FORCE NORMAL STANDING ANIMATION
-    // ========================================================
-
-    _unit switchMove "AmovPercMstpSrasWrflDnon";
-
-    // Restore health.
-    _unit setDamage 0;
-
-    _unit allowDamage true;
-
-    // ========================================================
-    // AI REVIVE RECOVERY FALLBACK
-    // ========================================================
-    //
-    // Arma can occasionally need another simulation tick
-    // before the unit completely exits the unconscious state.
-    // Re-apply the recovery after a short delay.
-    //
-
-    [_unit] spawn {
-        params ["_u"];
-
-        sleep 0.25;
-
-        if (isNull _u || {!alive _u}) exitWith {};
-        if (_u getVariable ["X5_downed", false]) exitWith {};
-
-        // Re-enable all AI controls again.
-        _u enableAI "ANIM";
-        _u enableAI "MOVE";
-        _u enableAI "PATH";
-        _u enableAI "TARGET";
-        _u enableAI "AUTOTARGET";
-        _u enableAI "RADIOPROTOCOL";
-
-        _u setUnitPos "AUTO";
-
-        // Force normal standing animation again.
-        _u switchMove "AmovPercMstpSrasWrflDnon";
-
-        sleep 0.35;
-
-        if (isNull _u || {!alive _u}) exitWith {};
-        if (_u getVariable ["X5_downed", false]) exitWith {};
-
-        // Final recovery safety.
-        _u enableAI "ANIM";
-        _u enableAI "MOVE";
-        _u enableAI "PATH";
-        _u enableAI "TARGET";
-        _u enableAI "AUTOTARGET";
-        _u enableAI "RADIOPROTOCOL";
-
-        _u setUnitPos "AUTO";
-
-        // Make absolutely sure the unit is no longer
-        // unconscious.
-        _u setUnconscious false;
-
-        // Return AI to squad formation.
-        if (!isPlayer _u) then {
-
-            private _leader = leader group _u;
-
-            if (
-                !isNull _leader &&
-                {_leader != _u}
-            ) then {
-                _u doFollow _leader;
-            };
-        };
-    };
-
-    // ========================================================
-    // PLAYER FEEDBACK
-    // ========================================================
+    // Start low/crouched so recovery blends naturally instead of snapping upright
+    _unit setUnitPos "MIDDLE";
+    _unit switchMove "amovpknlmstpsraswrfldnon";
 
     if (hasInterface && {_unit isEqualTo player}) then {
         hintSilent "";
     };
 
-    // ========================================================
-    // AI REVIVE AUDIO
-    // ========================================================
-
-    // KEEP ORIGINAL REVIVE FEEDBACK AUDIO.
     if (!isPlayer _unit) then {
         [_unit] call X5_fnc_playRevivedFeedback;
+        _unit doFollow (leader group _unit);
+    };
 
-        private _leader = leader group _unit;
-
-        if (
-            !isNull _leader &&
-            {_leader != _unit}
-        ) then {
-            _unit doFollow _leader;
+    [_unit] spawn {
+        params ["_u"];
+        sleep 1.2;
+        if (!isNull _u && {alive _u} && {!(_u getVariable ["X5_downed", false])}) then {
+            _u setUnitPos "AUTO";
         };
     };
 
@@ -2119,97 +2012,58 @@ X5_fnc_finishPlayerRevive = {
 
 X5_fnc_clientStartRevive = {
     params ["_target", "_caller"];
-
-    if (
-        !hasInterface ||
-        {player != _caller}
-    ) exitWith {};
-
-    if (
-        isNull _target ||
-        {!alive _target}
-    ) exitWith {};
-
+    if (!hasInterface || {player != _caller}) exitWith {};
+    if (isNull _target || {!alive _target}) exitWith {};
     if (_caller isEqualTo _target) exitWith {};
+    if (_caller getVariable ["X5_busyReviving", false]) exitWith {};
 
-    if (
-        _caller getVariable [
-            "X5_busyReviving",
-            false
-        ]
-    ) exitWith {};
-
-    if (
-        X5_REQUIRE_MEDICAL_ITEM_FOR_PLAYER &&
-        {!([_caller] call X5_fnc_hasMedical)}
-    ) exitWith {
-
+    if (X5_REQUIRE_MEDICAL_ITEM_FOR_PLAYER && {!([_caller] call X5_fnc_hasMedical)}) exitWith {
         hint "Need First Aid Kit or Medikit to revive.";
     };
 
     [_target, _caller] spawn {
-
         params ["_t", "_c"];
+        _c setVariable ["X5_busyReviving", true, false];
 
-        _c setVariable [
-            "X5_busyReviving",
-            true,
-            false
-        ];
+        private _reviveAnim = "AinvPknlMstpSlayWrflDnon_medicOther";
+        _c playMoveNow _reviveAnim;
 
-        _c playMoveNow
-            "AinvPknlMstpSlayWrflDnon_medicOther";
-
-        private _endTime =
-            time + X5_PLAYER_REVIVE_TIME;
-
+        private _endTime = time + X5_PLAYER_REVIVE_TIME;
         while {
             alive _c &&
             {!(_c getVariable ["X5_downed", false])} &&
             {alive _t} &&
             {_t getVariable ["X5_downed", false]} &&
-            {
-                (_c distance _t) <=
-                (X5_REVIVE_DISTANCE + 1)
-            } &&
+            {(_c distance _t) <= (X5_REVIVE_DISTANCE + 1)} &&
             {time < _endTime}
         } do {
-
-            hintSilent format [
-                "Reviving %1... (%2s)",
-                name _t,
-                ceil (_endTime - time)
-            ];
-
+            if ((animationState _c) != _reviveAnim) then {
+                _c playMove _reviveAnim;
+            };
+            hintSilent format ["Reviving %1... (%2s)", name _t, ceil (_endTime - time)];
             sleep 0.25;
         };
 
-        hintSilent "";
-
-        _c setVariable [
-            "X5_busyReviving",
-            false,
-            false
-        ];
-
-        if (
+        // Let the medic animation finish its tail before completing revive
+        private _tailGrace = time + 1.0;
+        while {
             alive _c &&
             {!(_c getVariable ["X5_downed", false])} &&
             {alive _t} &&
             {_t getVariable ["X5_downed", false]} &&
-            {
-                (_c distance _t) <=
-                (X5_REVIVE_DISTANCE + 1)
-            }
-        ) then {
+            {(_c distance _t) <= (X5_REVIVE_DISTANCE + 1)} &&
+            {(animationState _c) == _reviveAnim} &&
+            {time < _tailGrace}
+        } do {
+            sleep 0.1;
+        };
 
-            _c playMoveNow
-                "amovpknlmstpsraswrfldnon";
+        hintSilent "";
+        _c setVariable ["X5_busyReviving", false, false];
 
-            [_t, _c] remoteExecCall [
-                "X5_fnc_requestPlayerRevive",
-                2
-            ];
+        if (alive _c && {!(_c getVariable ["X5_downed", false])} && {alive _t} && {_t getVariable ["X5_downed", false]} && {(_c distance _t) <= (X5_REVIVE_DISTANCE + 1)}) then {
+            _c switchMove "amovpknlmstpsraswrfldnon";
+            [_t, _c] remoteExecCall ["X5_fnc_requestPlayerRevive", 2];
         };
     };
 };
