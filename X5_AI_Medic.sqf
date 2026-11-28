@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.7
+    X5 AI MEDIC V6.2.9
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -81,10 +81,11 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.8 - Revive / Heal First Aid Debris
+// V6.2.9 - Revive / Heal Visual Medical Debris
 X5_ENABLE_REVIVE_DEBRIS = true;
 X5_DROP_FIRST_AID_ON_REVIVE = true;
-X5_REVIVE_DEBRIS_ITEM = "FirstAidKit";
+X5_REVIVE_DEBRIS_ITEM = "FirstAidKit"; // Legacy compatibility; no inventory item is spawned.
+X5_REVIVE_DEBRIS_MODEL = "a3\\weapons_f\\items\\firstaidkit.p3d";
 X5_REVIVE_DEBRIS_LIFETIME = 90;
 X5_REVIVE_DEBRIS_RADIUS = 0.6;
 
@@ -339,39 +340,71 @@ X5_fnc_spawnReviveDebris = {
     if (isNull _unit || {!alive _unit}) exitWith {};
 
     private _basePos = getPosATL _unit;
-    private _dropPos = _basePos vectorAdd [
-        (-X5_REVIVE_DEBRIS_RADIUS) + (random (X5_REVIVE_DEBRIS_RADIUS * 2)),
-        (-X5_REVIVE_DEBRIS_RADIUS) + (random (X5_REVIVE_DEBRIS_RADIUS * 2)),
-        0.02
+
+    if (surfaceIsWater _basePos) exitWith {};
+
+    private _createdProps = [];
+
+    // 1. Fresh blood trace under the treated casualty.
+    // Decorative world object only; no inventory interaction.
+    private _bloodClass = selectRandom [
+        "BloodSplatter_01_Medium_New_F",
+        "BloodPool_01_Medium_New_F"
     ];
 
-    if (surfaceIsWater _dropPos) exitWith {};
-
-    private _holder = createVehicle [
-        "GroundWeaponHolder",
-        _dropPos,
+    private _blood = createVehicle [
+        _bloodClass,
+        _basePos,
         [],
         0,
         "CAN_COLLIDE"
     ];
 
-    _holder setPosATL _dropPos;
-    _holder addItemCargoGlobal [
-        X5_REVIVE_DEBRIS_ITEM,
-        1
+    if (!isNull _blood) then {
+        _blood setPosATL [
+            _basePos select 0,
+            _basePos select 1,
+            0.01
+        ];
+
+        _blood setDir (random 360);
+        _blood enableSimulationGlobal false;
+
+        _createdProps pushBack _blood;
+    };
+
+    // 2. Empty First Aid Kit visual prop.
+    // createSimpleObject creates only the model, NOT a usable inventory item.
+    private _kitPos = _basePos vectorAdd [
+        -0.55 + (random 1.1),
+        -0.55 + (random 1.1),
+        0.03
     ];
 
+    private _kitProp = createSimpleObject [
+        X5_REVIVE_DEBRIS_MODEL,
+        ATLToASL _kitPos
+    ];
+
+    if (!isNull _kitProp) then {
+        _kitProp setDir (random 360);
+        _createdProps pushBack _kitProp;
+    };
+
+    // Auto-cleanup so medical traces do not permanently accumulate.
     [
-        _holder,
+        _createdProps,
         X5_REVIVE_DEBRIS_LIFETIME
     ] spawn {
-        params ["_obj", "_ttl"];
+        params ["_props", "_ttl"];
 
         sleep _ttl;
 
-        if (!isNull _obj) then {
-            deleteVehicle _obj;
-        };
+        {
+            if (!isNull _x) then {
+                deleteVehicle _x;
+            };
+        } forEach _props;
     };
 };
 
