@@ -94,6 +94,14 @@ X5_TACTICAL_CRITICAL_DAMAGE = 0.55;
 X5_TACTICAL_RESCUE_COOLDOWN = 5;
 
 // ============================================================
+// V6.2.18 - 3D DOWNED MARKER
+// ============================================================
+
+X5_ENABLE_3D_DOWNED_ICON = true;
+X5_3D_ICON_MAX_DIST = 150;
+X5_3D_LABEL_MAX_DIST = 50;
+
+// ============================================================
 // DEBUG / COMMON
 // ============================================================
 
@@ -2861,6 +2869,71 @@ X5_fnc_addPlayerActions = {
     _ids pushBack _idRel;
 
     missionNamespace setVariable ["X5_playerSelfActionIds", _ids];
+};
+
+// ============================================================
+// V6.2.18 - 3D DOWNED MARKER
+// Draws only downed friendly units in the player's group.
+// ============================================================
+
+if (hasInterface) then {
+
+    if (isNil "X5_draw3DEH") then {
+
+        X5_draw3DEH = addMissionEventHandler [
+            "Draw3D",
+            {
+                if (
+                    !X5_ENABLED ||
+                    {!X5_ENABLE_3D_DOWNED_ICON} ||
+                    {isNull player} ||
+                    {!alive player}
+                ) exitWith {};
+
+                private _downUnits =
+                    (units group player) select {
+
+                        alive _x &&
+                        {_x != player} &&
+                        {_x getVariable ["X5_downed", false]} &&
+                        {(player distance _x) <= X5_3D_ICON_MAX_DIST}
+                    };
+
+                {
+                    private _dist =
+                        player distance _x;
+
+                    private _pos =
+                        _x modelToWorldVisual [0, 0, 1.35];
+
+                    private _label =
+                        if (_dist <= X5_3D_LABEL_MAX_DIST) then {
+                            format [
+                                "DOWN: %1 (%2m)",
+                                name _x,
+                                round _dist
+                            ]
+                        } else {
+                            ""
+                        };
+
+                    drawIcon3D [
+                        "\a3\ui_f\data\map\markers\military\warning_ca.paa",
+                        [1, 0.25, 0.25, 0.9],
+                        _pos,
+                        0.85,
+                        0.85,
+                        0,
+                        _label,
+                        1,
+                        0.035,
+                        "PuristaBold"
+                    ];
+
+                } forEach _downUnits;
+            }
+        ];
+    };
 };
 
 // ============================================================
