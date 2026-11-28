@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.14
+    X5 AI MEDIC V6.2.15
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -82,7 +82,7 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.14 - Hybrid downed scroll menu
+// V6.2.15 - Fix downed action visibility and duplicate player actions
 X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
 X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
 X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
@@ -287,7 +287,9 @@ X5_fnc_setupDownedActions = {
                     'X5_downed',
                     false
                 ]
-            }"
+            }",
+            -1,
+            true
         ];
 
         _ids pushBack _idCall;
@@ -332,7 +334,9 @@ X5_fnc_setupDownedActions = {
                     'X5_stabilized',
                     false
                 ])
-            }"
+            }",
+            -1,
+            true
         ];
 
         _ids pushBack _idStab;
@@ -371,7 +375,9 @@ X5_fnc_setupDownedActions = {
                     'X5_downed',
                     false
                 ]
-            }"
+            }",
+            -1,
+            true
         ];
 
         _ids pushBack _idGiveUp;
@@ -2860,14 +2866,48 @@ X5_fnc_stopDraggingLocal = {
 // PROXIMITY ON PLAYER FOR STANDING RESCUE / DRAG
 // ============================================================
 
+X5_fnc_removePlayerActions = {
+    params ["_unit"];
+
+    if (isNull _unit || {!local _unit}) exitWith {};
+
+    private _actionIds = actionIDs _unit;
+
+    {
+        private _params = _unit actionParams _x;
+        if ((count _params) > 0) then {
+            private _title = _params select 0;
+
+            if (
+                (_title find "[X5] Revive Downed Squadmate") >= 0 ||
+                (_title find "[X5] Drag Downed Squadmate") >= 0 ||
+                (_title find "[X5] Release Dragged Unit") >= 0
+            ) then {
+                _unit removeAction _x;
+            };
+        };
+    } forEach _actionIds;
+
+    _unit setVariable [
+        "X5_selfActionsAdded",
+        nil,
+        false
+    ];
+};
+
 X5_fnc_addPlayerActions = {
     params ["_unit"];
 
     if (
         !hasInterface ||
         {isNull _unit} ||
-        {_unit != player}
+        {_unit != player} ||
+        {!local _unit}
     ) exitWith {};
+
+    // Remove stale X5 actions first. This also collapses duplicates
+    // left behind by an earlier registration or duplicate script load.
+    [_unit] call X5_fnc_removePlayerActions;
 
     if (
         isNil {
@@ -3709,5 +3749,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.14 initialized."
+    "X5 AI Medic V6.2.15 initialized."
 ] call X5_fnc_debug;
