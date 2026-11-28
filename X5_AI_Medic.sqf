@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.9
+    X5 AI MEDIC V6.2.10
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -81,7 +81,7 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.9 - Revive / Heal Visual Medical Debris
+// V6.2.10 - Revive / Heal Visual Medical Debris
 X5_ENABLE_REVIVE_DEBRIS = true;
 X5_DROP_FIRST_AID_ON_REVIVE = true;
 X5_REVIVE_DEBRIS_ITEM = "FirstAidKit"; // Legacy compatibility; no inventory item is spawned.
@@ -3530,5 +3530,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.8 initialized."
+    "X5 AI Medic V6.2.10 initialized."
 ] call X5_fnc_debug;
