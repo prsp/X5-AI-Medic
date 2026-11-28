@@ -1557,9 +1557,18 @@ X5_fnc_aiReviveTask = {
     private _oldUnitPos =
         unitPos _reviver;
 
+    private _oldCombatMode =
+        combatMode _reviver;
+
     _reviver enableAI "ANIM";
     _reviver enableAI "MOVE";
     _reviver enableAI "PATH";
+
+    // Temporarily suppress combat target/FSM interference while
+    // the rescuer is moving to the downed patient.
+    _reviver disableAI "TARGET";
+    _reviver disableAI "AUTOTARGET";
+    _reviver disableAI "FSM";
 
     _reviver setUnitPos "AUTO";
     _reviver setBehaviour "AWARE";
@@ -1611,7 +1620,7 @@ X5_fnc_aiReviveTask = {
 
     private _startTime = time;
     private _reached = false;
-    private _closeDist = 1.8;
+    private _closeDist = 2.3;
 
     while {
         alive _reviver &&
@@ -1652,12 +1661,7 @@ X5_fnc_aiReviveTask = {
                 false
             ];
 
-            _reviver doMove (
-                _patient getRelPos [
-                    1.3,
-                    90
-                ]
-            );
+            _reviver doMove (getPosATL _patient);
         };
 
         sleep 0.25;
@@ -1821,10 +1825,12 @@ X5_fnc_aiReviveTask = {
         _reviver enableAI "ANIM";
         _reviver enableAI "TARGET";
         _reviver enableAI "AUTOTARGET";
+        _reviver enableAI "FSM";
         _reviver enableAI "RADIOPROTOCOL";
 
         _reviver setUnitPos _oldUnitPos;
         _reviver setBehaviour _oldBehaviour;
+        _reviver setCombatMode _oldCombatMode;
 
         [_reviver] call
             X5_fnc_returnToFormation;
