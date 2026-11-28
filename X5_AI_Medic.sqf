@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.15
+    X5 AI MEDIC V6.2.16
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -82,7 +82,7 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.15 - Fix downed action visibility and duplicate player actions
+// V6.2.16 - Stabilize player action registration and duplicate cleanup
 X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
 X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
 X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
@@ -2905,9 +2905,38 @@ X5_fnc_addPlayerActions = {
         {!local _unit}
     ) exitWith {};
 
-    // Remove stale X5 actions first. This also collapses duplicates
-    // left behind by an earlier registration or duplicate script load.
-    [_unit] call X5_fnc_removePlayerActions;
+    // Normally keep the existing actions. Only rebuild when the action
+    // count is wrong, which also cleans duplicates left by an older
+    // registration or duplicate script load.
+    private _x5ActionCount = 0;
+
+    {
+        private _params = _unit actionParams _x;
+
+        if ((count _params) > 0) then {
+            private _title = _params select 0;
+
+            if (
+                (_title find "[X5] Revive Downed Squadmate") >= 0 ||
+                (_title find "[X5] Drag Downed Squadmate") >= 0 ||
+                (_title find "[X5] Release Dragged Unit") >= 0
+            ) then {
+                _x5ActionCount = _x5ActionCount + 1;
+            };
+        };
+    } forEach (actionIDs _unit);
+
+    if (_x5ActionCount > 3 || {
+        _x5ActionCount > 0 &&
+        {_x5ActionCount < 3}
+    }) then {
+        [_unit] call X5_fnc_removePlayerActions;
+    };
+
+    if (
+        _x5ActionCount == 3 &&
+        {_unit getVariable ["X5_selfActionsAdded", false]}
+    ) exitWith {};
 
     if (
         isNil {
@@ -3749,5 +3778,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.15 initialized."
+    "X5 AI Medic V6.2.16 initialized."
 ] call X5_fnc_debug;
