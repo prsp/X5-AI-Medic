@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.16
+    X5 AI MEDIC V6.2.17
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -82,7 +82,7 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.16 - Stabilize player action registration and duplicate cleanup
+// V6.2.17 - Finalize duplicate action cleanup
 X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
 X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
 X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
@@ -2926,17 +2926,11 @@ X5_fnc_addPlayerActions = {
         };
     } forEach (actionIDs _unit);
 
-    if (_x5ActionCount > 3 || {
-        _x5ActionCount > 0 &&
-        {_x5ActionCount < 3}
-    }) then {
-        [_unit] call X5_fnc_removePlayerActions;
-    };
+    if (_x5ActionCount == 3) exitWith {};
 
-    if (
-        _x5ActionCount == 3 &&
-        {_unit getVariable ["X5_selfActionsAdded", false]}
-    ) exitWith {};
+    // Anything other than the expected three X5 player actions is stale
+    // or incomplete. Remove only our own actions, then rebuild once.
+    [_unit] call X5_fnc_removePlayerActions;
 
     if (
         isNil {
@@ -3778,5 +3772,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.16 initialized."
+    "X5 AI Medic V6.2.17 initialized."
 ] call X5_fnc_debug;
