@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2
+    X5 AI MEDIC V6.2.7
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -72,6 +72,14 @@ X5_DRAG_DISTANCE = 3.5;
 X5_AI_DRAG_TO_COVER = true;
 X5_AI_COVER_SEARCH_RADIUS = 22;
 X5_AI_COVER_MAX_DIST = 26;
+
+// V6.2.7 - Downed Unit Awareness
+X5_ENABLE_3D_DOWNED_ICON = true;
+X5_3D_ICON_MAX_DIST = 150;
+X5_3D_LABEL_MAX_DIST = 50;
+
+X5_ENABLE_2D_MAP_MARKER = true;
+X5_MAP_MARKER_MAX_DIST = 600;
 
 // ============================================================
 // DEBUG / COMMON
@@ -2640,12 +2648,256 @@ X5_fnc_addPlayerActions = {
 };
 
 // ============================================================
+
+// ============================================================
+// DOWNED UNIT AWARENESS - 3D ICON + 2D MAP MARKER
+// ============================================================
+
+X5_fnc_initDowned3DIcons = {
+    if (!hasInterface) exitWith {};
+    if (!isNil "X5_downed3DEH") exitWith {};
+
+    X5_downed3DEH = addMissionEventHandler [
+        "Draw3D",
+        {
+            if (
+                !X5_ENABLED ||
+                {!X5_ENABLE_3D_DOWNED_ICON} ||
+                {isNull player} ||
+                {!alive player}
+            ) exitWith {};
+
+            private _pSide = side group player;
+
+            private _nearUnits =
+                (player nearEntities [
+                    "CAManBase",
+                    X5_3D_ICON_MAX_DIST
+                ]) select {
+                    alive _x &&
+                    {_x != player} &&
+                    {(side group _x) isEqualTo _pSide} &&
+                    {_x getVariable ["X5_downed", false]}
+                };
+
+            {
+                private _u = _x;
+                private _dist = round (player distance _u);
+
+                private _pos =
+                    _u modelToWorldVisual
+                    (_u selectionPosition "spine3");
+
+                _pos set [
+                    2,
+                    (_pos select 2) + 0.65
+                ];
+
+                private _isReviving =
+                    _u getVariable [
+                        "X5_beingRevived",
+                        false
+                    ];
+
+                private _isStabilized =
+                    _u getVariable [
+                        "X5_stabilized",
+                        false
+                    ];
+
+                private _color =
+                    [1, 0.25, 0.25, 0.92];
+
+                if (_isReviving) then {
+                    _color =
+                        [0.3, 1, 0.3, 0.92];
+
+                } else {
+                    if (_isStabilized) then {
+                        _color =
+                            [1, 0.85, 0.25, 0.92];
+                    };
+                };
+
+                private _icon =
+                    "\a3\ui_f\data\igui\cfg\revive\overlayicons\u100_ca.paa";
+
+                private _label =
+                    if (_dist <= X5_3D_LABEL_MAX_DIST) then {
+                        format [
+                            "%1 (%2m)",
+                            name _u,
+                            _dist
+                        ]
+                    } else {
+                        ""
+                    };
+
+                drawIcon3D [
+                    _icon,
+                    _color,
+                    _pos,
+                    0.95,
+                    0.95,
+                    0,
+                    _label,
+                    2,
+                    0.032,
+                    "PuristaMedium",
+                    "center",
+                    true
+                ];
+
+            } forEach _nearUnits;
+        }
+    ];
+};
+
+X5_fnc_initDownedMapMarkers = {
+    if (!hasInterface) exitWith {};
+    if (!isNil "X5_downedMapLoopRunning") exitWith {};
+
+    X5_downedMapLoopRunning = true;
+
+    [] spawn {
+        private _activeMarkers = [];
+
+        while {X5_ENABLED} do {
+
+            private _keepMarkers = [];
+
+            if (
+                X5_ENABLE_2D_MAP_MARKER &&
+                {!isNull player} &&
+                {alive player}
+            ) then {
+
+                private _pSide = side group player;
+
+                private _downedUnits =
+                    (player nearEntities [
+                        "CAManBase",
+                        X5_MAP_MARKER_MAX_DIST
+                    ]) select {
+                        alive _x &&
+                        {_x != player} &&
+                        {(side group _x) isEqualTo _pSide} &&
+                        {_x getVariable ["X5_downed", false]}
+                    };
+
+                {
+                    private _u = _x;
+
+                    private _mName =
+                        format [
+                            "X5_downMarker_%1",
+                            netId _u
+                        ];
+
+                    private _pos = getPosATL _u;
+
+                    if ((markerType _mName) isEqualTo "") then {
+                        createMarkerLocal [
+                            _mName,
+                            _pos
+                        ];
+
+                        _mName setMarkerShapeLocal "ICON";
+                        _mName setMarkerTypeLocal "mil_warning";
+                        _mName setMarkerSizeLocal [
+                            0.85,
+                            0.85
+                        ];
+                    };
+
+                    _mName setMarkerPosLocal _pos;
+
+                    private _isReviving =
+                        _u getVariable [
+                            "X5_beingRevived",
+                            false
+                        ];
+
+                    private _isStabilized =
+                        _u getVariable [
+                            "X5_stabilized",
+                            false
+                        ];
+
+                    private _color = "ColorRed";
+                    private _tag = "";
+
+                    if (_isReviving) then {
+
+                        _color = "ColorGreen";
+
+                        private _rev =
+                            _u getVariable [
+                                "X5_reviver",
+                                objNull
+                            ];
+
+                        if (
+                            !isNull _rev &&
+                            {alive _rev}
+                        ) then {
+                            _tag = format [
+                                " [Medic: %1]",
+                                name _rev
+                            ];
+                        } else {
+                            _tag = " [Reviving]";
+                        };
+
+                    } else {
+
+                        if (_isStabilized) then {
+                            _color = "ColorYellow";
+                            _tag = " [Stabilized]";
+                        };
+                    };
+
+                    _mName setMarkerColorLocal _color;
+
+                    _mName setMarkerTextLocal
+                        format [
+                            "%1%2",
+                            name _u,
+                            _tag
+                        ];
+
+                    _keepMarkers pushBack _mName;
+
+                } forEach _downedUnits;
+            };
+
+            {
+                if (!(_x in _keepMarkers)) then {
+                    deleteMarkerLocal _x;
+                };
+            } forEach _activeMarkers;
+
+            _activeMarkers = _keepMarkers;
+
+            sleep 0.5;
+        };
+
+        {
+            deleteMarkerLocal _x;
+        } forEach _activeMarkers;
+
+        X5_downedMapLoopRunning = nil;
+    };
+};
+
 // CLIENT STARTUP / PLAYER LOCALITY
 // ============================================================
 
 if (hasInterface) then {
 
     call X5_fnc_initDownedKeybinds;
+    call X5_fnc_initDowned3DIcons;
+    call X5_fnc_initDownedMapMarkers;
 
     [] spawn {
 
@@ -3115,5 +3367,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2 initialized."
+    "X5 AI Medic V6.2.7 initialized."
 ] call X5_fnc_debug;
