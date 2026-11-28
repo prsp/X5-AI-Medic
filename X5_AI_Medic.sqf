@@ -540,7 +540,11 @@ X5_fnc_clearDowned = {
     _unit setVariable ["X5_nextCryTime", -1, true];
     detach _unit;
 
+    // Force prone stance first so waking up doesn't snap upright like The Flash
+    _unit setUnitPos "DOWN";
+    _unit switchMove "AmovPpneMstpSrasWrflDnon";
     _unit setUnconscious false;
+
     _unit allowDamage true;
     _unit setCaptive false;
     _unit setDamage 0;
@@ -551,24 +555,27 @@ X5_fnc_clearDowned = {
     _unit enableAI "AUTOTARGET";
     _unit enableAI "RADIOPROTOCOL";
 
-    // Start low/crouched so recovery blends naturally instead of snapping upright
-    _unit setUnitPos "MIDDLE";
-    _unit switchMove "amovpknlmstpsraswrfldnon";
-
     if (hasInterface && {_unit isEqualTo player}) then {
         hintSilent "";
     };
 
     if (!isPlayer _unit) then {
         [_unit] call X5_fnc_playRevivedFeedback;
-        _unit doFollow (leader group _unit);
     };
 
+    // Smooth step-up: Prone -> Crouch -> Auto
     [_unit] spawn {
         params ["_u"];
+        sleep 1.0;
+        if (isNull _u || {!alive _u} || {_u getVariable ["X5_downed", false]}) exitWith {};
+        _u setUnitPos "MIDDLE";
+        _u playMove "AmovPknlMstpSrasWrflDnon";
+
         sleep 1.2;
-        if (!isNull _u && {alive _u} && {!(_u getVariable ["X5_downed", false])}) then {
-            _u setUnitPos "AUTO";
+        if (isNull _u || {!alive _u} || {_u getVariable ["X5_downed", false]}) exitWith {};
+        _u setUnitPos "AUTO";
+        if (!isPlayer _u) then {
+            _u doFollow (leader group _u);
         };
     };
 
@@ -2044,25 +2051,21 @@ X5_fnc_clientStartRevive = {
             sleep 0.25;
         };
 
-        // Let the medic animation finish its tail before completing revive
-        private _tailGrace = time + 1.0;
-        while {
-            alive _c &&
-            {!(_c getVariable ["X5_downed", false])} &&
-            {alive _t} &&
-            {_t getVariable ["X5_downed", false]} &&
-            {(_c distance _t) <= (X5_REVIVE_DISTANCE + 1)} &&
-            {(animationState _c) == _reviveAnim} &&
-            {time < _tailGrace}
-        } do {
+        // Wait until the caller finishes the medic animation cycle naturally
+        private _animTimeout = time + 2.5;
+        waitUntil {
             sleep 0.1;
+            isNull _c ||
+            {!alive _c} ||
+            {(_c getVariable ["X5_downed", false])} ||
+            {!((animationState _c) isEqualTo _reviveAnim)} ||
+            {time >= _animTimeout}
         };
 
         hintSilent "";
         _c setVariable ["X5_busyReviving", false, false];
 
         if (alive _c && {!(_c getVariable ["X5_downed", false])} && {alive _t} && {_t getVariable ["X5_downed", false]} && {(_c distance _t) <= (X5_REVIVE_DISTANCE + 1)}) then {
-            _c switchMove "amovpknlmstpsraswrfldnon";
             [_t, _c] remoteExecCall ["X5_fnc_requestPlayerRevive", 2];
         };
     };
