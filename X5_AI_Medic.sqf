@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.13
+    X5 AI MEDIC V6.2.14
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -39,6 +39,7 @@ X5_ALLOW_SELF_STABILIZE = true;
 X5_ALLOW_PLAYER_SUICIDE = true;
 
 X5_ALLOW_CALL_MEDIC = true;
+X5_ENABLE_DOWNED_SCROLL_MENU = true;   // Enable downed scroll-wheel command menu
 X5_CALL_MEDIC_RADIUS = 150;
 X5_CALL_MEDIC_COOLDOWN = 15;
 X5_CALL_MEDIC_DIK = 36;        // [J]
@@ -81,7 +82,7 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.13 - Configurable medical debris and randomized scatter
+// V6.2.14 - Hybrid downed scroll menu
 X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
 X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
 X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
@@ -178,6 +179,10 @@ X5_fnc_resetVars = {
 
     if (isNull _unit) exitWith {};
 
+    if (local _unit) then {
+        [_unit] call X5_fnc_removeDownedActions;
+    };
+
     _unit setVariable ["X5_downed", false, true];
     _unit setVariable ["X5_stabilized", false, true];
     _unit setVariable ["X5_beingRevived", false, true];
@@ -198,6 +203,185 @@ X5_fnc_resetVars = {
     _unit setVariable ["X5_lastCallMedic", -999, true];
     _unit setVariable ["X5_nextCryTime", -1, true];
     _unit setVariable ["X5_lastSmokeTime", -999, false];
+};
+
+// ============================================================
+// DOWNED SCROLL MENU
+// ============================================================
+
+X5_fnc_removeDownedActions = {
+    params ["_unit"];
+
+    if (isNull _unit || {!local _unit}) exitWith {};
+
+    private _ids = _unit getVariable [
+        "X5_downedActionIds",
+        []
+    ];
+
+    {
+        if (_x >= 0) then {
+            _unit removeAction _x;
+        };
+    } forEach _ids;
+
+    _unit setVariable [
+        "X5_downedActionIds",
+        [],
+        false
+    ];
+};
+
+X5_fnc_setupDownedActions = {
+    params ["_unit"];
+
+    if (
+        !hasInterface ||
+        {!X5_ENABLE_DOWNED_SCROLL_MENU}
+    ) exitWith {};
+
+    if (
+        isNull _unit ||
+        {_unit != player} ||
+        {!local _unit}
+    ) exitWith {};
+
+    // Prevent duplicate actions if the downed state is entered again.
+    [_unit] call X5_fnc_removeDownedActions;
+
+    private _ids = [];
+
+    // 1. Call Medic - same server request used by [J].
+    if (X5_ALLOW_CALL_MEDIC) then {
+
+        private _idCall = _unit addAction [
+            format [
+                "<t color='#4FC3F7'>[+] Call Medic [%1]</t>",
+                X5_CALL_MEDIC_KEY_LABEL
+            ],
+
+            {
+                params ["_target"];
+
+                if (
+                    _target getVariable [
+                        "X5_downed",
+                        false
+                    ]
+                ) then {
+                    [_target] remoteExecCall [
+                        "X5_fnc_requestCallMedic",
+                        2
+                    ];
+                };
+            },
+
+            nil,
+            99,
+            true,
+            true,
+            "",
+
+            "_this == _target && {
+                _target getVariable [
+                    'X5_downed',
+                    false
+                ]
+            }"
+        ];
+
+        _ids pushBack _idCall;
+    };
+
+    // 2. Self-Stabilize - same client routine used by [R].
+    if (X5_ALLOW_SELF_STABILIZE) then {
+
+        private _idStab = _unit addAction [
+            "<t color='#81C784'>[+] Self-Stabilize (Stop Bleeding)</t>",
+
+            {
+                params ["_target"];
+
+                if (
+                    (_target getVariable [
+                        "X5_downed",
+                        false
+                    ]) &&
+                    {!(_target getVariable [
+                        "X5_stabilized",
+                        false
+                    ])}
+                ) then {
+                    [_target] call X5_fnc_clientStartStabilize;
+                };
+            },
+
+            nil,
+            98,
+            true,
+            true,
+            "",
+
+            "_this == _target && {
+                _target getVariable [
+                    'X5_downed',
+                    false
+                ]
+            } && {
+                !(_target getVariable [
+                    'X5_stabilized',
+                    false
+                ])
+            }"
+        ];
+
+        _ids pushBack _idStab;
+    };
+
+    // 3. Give Up - same server request used by [Backspace].
+    if (X5_ALLOW_PLAYER_SUICIDE) then {
+
+        private _idGiveUp = _unit addAction [
+            "<t color='#E57373'>[x] Give Up / Bleed Out</t>",
+
+            {
+                params ["_target"];
+
+                if (
+                    _target getVariable [
+                        "X5_downed",
+                        false
+                    ]
+                ) then {
+                    [_target] remoteExecCall [
+                        "X5_fnc_requestPlayerSuicide",
+                        2
+                    ];
+                };
+            },
+
+            nil,
+            90,
+            false,
+            true,
+            "",
+
+            "_this == _target && {
+                _target getVariable [
+                    'X5_downed',
+                    false
+                ]
+            }"
+        ];
+
+        _ids pushBack _idGiveUp;
+    };
+
+    _unit setVariable [
+        "X5_downedActionIds",
+        _ids,
+        false
+    ];
 };
 
 X5_fnc_returnToFormation = {
@@ -620,6 +804,7 @@ X5_fnc_setDowned = {
     _unit setUnconscious true;
 
     if (hasInterface && {_unit isEqualTo player}) then {
+        [_unit] call X5_fnc_setupDownedActions;
         [_unit] spawn X5_fnc_downedHUDLoop;
     };
 
@@ -697,6 +882,10 @@ X5_fnc_clearDowned = {
     [_unit] call X5_fnc_spawnReviveDebris;
 
     if (!local _unit) exitWith { [_unit] remoteExecCall ["X5_fnc_clearDowned", _unit]; };
+
+    if (hasInterface && {_unit isEqualTo player}) then {
+        [_unit] call X5_fnc_removeDownedActions;
+    };
 
     _unit setVariable ["X5_downed", false, true];
     _unit setVariable ["X5_stabilized", false, true];
@@ -3520,5 +3709,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.13 initialized."
+    "X5 AI Medic V6.2.14 initialized."
 ] call X5_fnc_debug;
