@@ -1,11 +1,19 @@
 /*
-    X5 AI MEDIC V6.2.17
+    X5 AI MEDIC V6.2.18
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
     Install in init.sqf:
         call compileFinal preprocessFileLineNumbers "X5_AI_Medic.sqf";
 */
+
+// ============================================================
+// GLOBAL DOUBLE-INIT GUARD
+// ============================================================
+if (!isNil "X5_AI_MEDIC_RUNNING") exitWith {
+    diag_log "[X5_AI_MEDIC] Duplicate initialization blocked.";
+};
+X5_AI_MEDIC_RUNNING = true;
 
 // ============================================================
 // CONFIG
@@ -39,7 +47,7 @@ X5_ALLOW_SELF_STABILIZE = true;
 X5_ALLOW_PLAYER_SUICIDE = true;
 
 X5_ALLOW_CALL_MEDIC = true;
-X5_ENABLE_DOWNED_SCROLL_MENU = true;   // Enable downed scroll-wheel command menu
+X5_ENABLE_DOWNED_SCROLL_MENU = true;
 X5_CALL_MEDIC_RADIUS = 150;
 X5_CALL_MEDIC_COOLDOWN = 15;
 X5_CALL_MEDIC_DIK = 36;        // [J]
@@ -74,29 +82,16 @@ X5_AI_DRAG_TO_COVER = true;
 X5_AI_COVER_SEARCH_RADIUS = 22;
 X5_AI_COVER_MAX_DIST = 26;
 
-// V6.2.7 - Downed Unit Awareness
-X5_ENABLE_3D_DOWNED_ICON = true;
-X5_3D_ICON_MAX_DIST = 150;
-X5_3D_LABEL_MAX_DIST = 50;
+// ============================================================
+// V6.2.18 - TACTICAL AI RESCUE
+// ============================================================
 
-X5_ENABLE_2D_MAP_MARKER = true;
-X5_MAP_MARKER_MAX_DIST = 600;
-
-// V6.2.17 - Finalize duplicate action cleanup
-X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
-X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
-X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
-X5_DROP_FIRST_AID_ON_REVIVE = true;      // Legacy compatibility; no inventory item is spawned.
-X5_REVIVE_DEBRIS_ITEM = "FirstAidKit";   // Legacy compatibility; no inventory item is spawned.
-X5_REVIVE_DEBRIS_MODEL = "MedicalGarbage_01_1x1_v2_F"; // Legacy compatibility
-X5_REVIVE_DEBRIS_LIFETIME = 90;          // Seconds before automatic cleanup
-X5_REVIVE_DEBRIS_SCATTER_MIN = 0.25;     // Minimum scatter distance from casualty (m)
-X5_REVIVE_DEBRIS_SCATTER_MAX = 0.85;     // Maximum scatter distance from casualty (m)
-X5_REVIVE_GARBAGE_CLASSES = [
-    "MedicalGarbage_01_1x1_v1_F",
-    "MedicalGarbage_01_1x1_v2_F",
-    "MedicalGarbage_01_1x1_v3_F"
-];
+X5_TACTICAL_RESCUE_ENABLE = true;
+X5_TACTICAL_THREAT_RADIUS = 35;
+X5_TACTICAL_CLOSE_THREAT_RADIUS = 18;
+X5_TACTICAL_ABORT_DAMAGE = 0.35;
+X5_TACTICAL_CRITICAL_DAMAGE = 0.55;
+X5_TACTICAL_RESCUE_COOLDOWN = 5;
 
 // ============================================================
 // DEBUG / COMMON
@@ -129,6 +124,45 @@ X5_fnc_isDown = {
     !isNull _unit &&
     {alive _unit} &&
     {_unit getVariable ["X5_downed", false]}
+};
+
+// ============================================================
+// V6.2.18 - Tactical Rescue Threat Check
+// Uses findNearestEnemy so detection remains based on the unit's
+// current knowledge (knowsAbout), rather than omniscient scanning.
+// ============================================================
+
+X5_fnc_hasImmediateThreat = {
+    params ["_unit"];
+
+    if (
+        isNull _unit ||
+        {!alive _unit}
+    ) exitWith {false};
+
+    private _enemy =
+        _unit findNearestEnemy _unit;
+
+    if (isNull _enemy) exitWith {false};
+
+    (_unit distance _enemy) <=
+        X5_TACTICAL_THREAT_RADIUS
+};
+
+X5_fnc_getNearestThreatDistance = {
+    params ["_unit"];
+
+    if (
+        isNull _unit ||
+        {!alive _unit}
+    ) exitWith {1e10};
+
+    private _enemy =
+        _unit findNearestEnemy _unit;
+
+    if (isNull _enemy) exitWith {1e10};
+
+    _unit distance _enemy
 };
 
 X5_fnc_hasMedical = {
@@ -203,6 +237,7 @@ X5_fnc_resetVars = {
     _unit setVariable ["X5_lastCallMedic", -999, true];
     _unit setVariable ["X5_nextCryTime", -1, true];
     _unit setVariable ["X5_lastSmokeTime", -999, false];
+    _unit setVariable ["X5_rescueCooldownUntil", -1, true];
 };
 
 // ============================================================
@@ -214,180 +249,72 @@ X5_fnc_removeDownedActions = {
 
     if (isNull _unit || {!local _unit}) exitWith {};
 
-    private _ids = _unit getVariable [
-        "X5_downedActionIds",
-        []
-    ];
-
+    private _ids = _unit getVariable ["X5_downedActionIds", []];
     {
-        if (_x >= 0) then {
-            _unit removeAction _x;
-        };
+        if (_x >= 0) then { _unit removeAction _x; };
     } forEach _ids;
 
-    _unit setVariable [
-        "X5_downedActionIds",
-        [],
-        false
-    ];
+    _unit setVariable ["X5_downedActionIds", [], false];
 };
 
 X5_fnc_setupDownedActions = {
     params ["_unit"];
 
-    if (
-        !hasInterface ||
-        {!X5_ENABLE_DOWNED_SCROLL_MENU}
-    ) exitWith {};
+    if (!hasInterface || {!X5_ENABLE_DOWNED_SCROLL_MENU}) exitWith {};
+    if (isNull _unit || {_unit != player} || {!local _unit}) exitWith {};
 
-    if (
-        isNull _unit ||
-        {_unit != player} ||
-        {!local _unit}
-    ) exitWith {};
-
-    // Prevent duplicate actions if the downed state is entered again.
     [_unit] call X5_fnc_removeDownedActions;
-
     private _ids = [];
 
-    // 1. Call Medic - same server request used by [J].
     if (X5_ALLOW_CALL_MEDIC) then {
-
         private _idCall = _unit addAction [
-            format [
-                "<t color='#4FC3F7'>[+] Call Medic [%1]</t>",
-                X5_CALL_MEDIC_KEY_LABEL
-            ],
-
+            format ["<t color='#4FC3F7'>[+] Call Medic [%1]</t>", X5_CALL_MEDIC_KEY_LABEL],
             {
                 params ["_target"];
-
-                if (
-                    _target getVariable [
-                        "X5_downed",
-                        false
-                    ]
-                ) then {
-                    [_target] remoteExecCall [
-                        "X5_fnc_requestCallMedic",
-                        2
-                    ];
+                if (_target getVariable ["X5_downed", false]) then {
+                    [_target] remoteExecCall ["X5_fnc_requestCallMedic", 2];
                 };
             },
-
-            nil,
-            99,
-            true,
-            true,
-            "",
-
-            "_this == _target && {
-                _target getVariable [
-                    'X5_downed',
-                    false
-                ]
-            }",
-            -1,
-            true
+            nil, 99, true, true, "",
+            "_this == _target && {_target getVariable ['X5_downed', false]}",
+            -1, true
         ];
-
         _ids pushBack _idCall;
     };
 
-    // 2. Self-Stabilize - same client routine used by [R].
     if (X5_ALLOW_SELF_STABILIZE) then {
-
         private _idStab = _unit addAction [
             "<t color='#81C784'>[+] Self-Stabilize (Stop Bleeding)</t>",
-
             {
                 params ["_target"];
-
-                if (
-                    (_target getVariable [
-                        "X5_downed",
-                        false
-                    ]) &&
-                    {!(_target getVariable [
-                        "X5_stabilized",
-                        false
-                    ])}
-                ) then {
+                if (_target getVariable ["X5_downed", false] && {!(_target getVariable ["X5_stabilized", false])}) then {
                     [_target] call X5_fnc_clientStartStabilize;
                 };
             },
-
-            nil,
-            98,
-            true,
-            true,
-            "",
-
-            "_this == _target && {
-                _target getVariable [
-                    'X5_downed',
-                    false
-                ]
-            } && {
-                !(_target getVariable [
-                    'X5_stabilized',
-                    false
-                ])
-            }",
-            -1,
-            true
+            nil, 98, true, true, "",
+            "_this == _target && {_target getVariable ['X5_downed', false]} && {!(_target getVariable ['X5_stabilized', false])}",
+            -1, true
         ];
-
         _ids pushBack _idStab;
     };
 
-    // 3. Give Up - same server request used by [Backspace].
     if (X5_ALLOW_PLAYER_SUICIDE) then {
-
         private _idGiveUp = _unit addAction [
             "<t color='#E57373'>[x] Give Up / Bleed Out</t>",
-
             {
                 params ["_target"];
-
-                if (
-                    _target getVariable [
-                        "X5_downed",
-                        false
-                    ]
-                ) then {
-                    [_target] remoteExecCall [
-                        "X5_fnc_requestPlayerSuicide",
-                        2
-                    ];
+                if (_target getVariable ["X5_downed", false]) then {
+                    [_target] remoteExecCall ["X5_fnc_requestPlayerSuicide", 2];
                 };
             },
-
-            nil,
-            90,
-            false,
-            true,
-            "",
-
-            "_this == _target && {
-                _target getVariable [
-                    'X5_downed',
-                    false
-                ]
-            }",
-            -1,
-            true
+            nil, 90, false, true, "",
+            "_this == _target && {_target getVariable ['X5_downed', false]}",
+            -1, true
         ];
-
         _ids pushBack _idGiveUp;
     };
 
-    _unit setVariable [
-        "X5_downedActionIds",
-        _ids,
-        false
-    ];
+    _unit setVariable ["X5_downedActionIds", _ids, false];
 };
 
 X5_fnc_returnToFormation = {
@@ -449,7 +376,6 @@ X5_fnc_playDownedCry = {
 
     if (_isBeingRevived && {X5_ENABLE_REVIVE_FEEDBACK_AUDIO}) then {
 
-        // Softer pain grunts while being treated/revived
         private _grunts = [
             "a3\sounds_f\characters\human-sfx\person0\p0_moan_01.wss",
             "a3\sounds_f\characters\human-sfx\person0\p0_moan_02.wss",
@@ -474,8 +400,6 @@ X5_fnc_playDownedCry = {
 
     } else {
 
-        // Urgent shouts
-        // "Fuck, I'm hit!", "I'm hit!", "Medic!"
         private _hitShouts = [
             "a3\sounds_f\characters\human-sfx\person0\p0_moan_13_words.wss",
             "a3\sounds_f\characters\human-sfx\person0\p0_moan_14_words.wss",
@@ -529,140 +453,6 @@ X5_fnc_playDownedCry = {
     [
         format ["CRY PLAYED (%1): %2", name _unit, _snd]
     ] call X5_fnc_debug;
-};
-
-X5_fnc_spawnReviveDebris = {
-    params ["_unit"];
-
-    if (!isServer || {!X5_ENABLE_REVIVE_DEBRIS}) exitWith {};
-    if (isNull _unit || {!alive _unit}) exitWith {};
-
-    private _basePos = getPosATL _unit;
-
-    if (surfaceIsWater _basePos) exitWith {};
-
-    private _createdProps = [];
-
-    // 1. Blood debris - independently configurable.
-    if (X5_ENABLE_BLOOD_DEBRIS) then {
-
-        private _bloodClass = selectRandom [
-            "BloodSplatter_01_Medium_New_F",
-            "BloodPool_01_Medium_New_F"
-        ];
-
-        private _bloodAngle =
-            random 360;
-
-        private _bloodDist =
-            X5_REVIVE_DEBRIS_SCATTER_MIN +
-            (
-                random (
-                    X5_REVIVE_DEBRIS_SCATTER_MAX -
-                    X5_REVIVE_DEBRIS_SCATTER_MIN
-                )
-            );
-
-        private _bloodPos = [
-            (_basePos select 0) +
-                ((sin _bloodAngle) * _bloodDist),
-
-            (_basePos select 1) +
-                ((cos _bloodAngle) * _bloodDist),
-
-            0.01
-        ];
-
-        private _blood = createVehicle [
-            _bloodClass,
-            _bloodPos,
-            [],
-            0,
-            "CAN_COLLIDE"
-        ];
-
-        if (!isNull _blood) then {
-            _blood setPosATL _bloodPos;
-            _blood setDir (random 360);
-            _blood enableSimulationGlobal false;
-
-            _createdProps pushBack _blood;
-        };
-    };
-
-    // 2. Medical garbage - independently configurable.
-    // Decorative world object only; no inventory interaction.
-    if (X5_ENABLE_MEDICAL_GARBAGE) then {
-
-        private _garbageClass =
-            selectRandom X5_REVIVE_GARBAGE_CLASSES;
-
-        private _garbAngle =
-            random 360;
-
-        private _garbDist =
-            X5_REVIVE_DEBRIS_SCATTER_MIN +
-            (
-                random (
-                    X5_REVIVE_DEBRIS_SCATTER_MAX -
-                    X5_REVIVE_DEBRIS_SCATTER_MIN
-                )
-            );
-
-        private _gx =
-            (_basePos select 0) +
-            ((sin _garbAngle) * _garbDist);
-
-        private _gy =
-            (_basePos select 1) +
-            ((cos _garbAngle) * _garbDist);
-
-        private _gz =
-            (getTerrainHeightASL [_gx, _gy]) + 0.02;
-
-        private _garbage = createVehicle [
-            _garbageClass,
-            [_gx, _gy, _gz],
-            [],
-            0,
-            "CAN_COLLIDE"
-        ];
-
-        if (!isNull _garbage) then {
-            _garbage setPosASL [
-                _gx,
-                _gy,
-                _gz
-            ];
-
-            _garbage setVectorUp (
-                surfaceNormal [_gx, _gy]
-            );
-
-            _garbage setDir (random 360);
-            _garbage enableSimulationGlobal false;
-
-            _createdProps pushBack _garbage;
-        };
-    };
-
-    if ((count _createdProps) == 0) exitWith {};
-
-    // Auto-cleanup so medical traces do not permanently accumulate.
-    [
-        _createdProps,
-        X5_REVIVE_DEBRIS_LIFETIME
-    ] spawn {
-        params ["_props", "_ttl"];
-
-        sleep _ttl;
-
-        {
-            if (!isNull _x) then {
-                deleteVehicle _x;
-            };
-        } forEach _props;
-    };
 };
 
 X5_fnc_playRevivedFeedback = {
@@ -776,8 +566,6 @@ X5_fnc_setDowned = {
         ];
     };
 
-    // Eject from vehicle if downed inside one
-    // so rescue is not blocked.
     if (
         X5_EJECT_ON_DOWNED &&
         {(vehicle _unit) != _unit}
@@ -861,37 +649,11 @@ X5_fnc_setDowned = {
 // ============================================================
 // CLEAR DOWNED / REVIVE RECOVERY
 // ============================================================
-//
-// IMPORTANT:
-// This version contains the AI recovery fallback.
-// The original V6.2 could occasionally clear the variables
-// correctly but leave the AI trapped in the unconscious/downed
-// animation/state.
-//
-// Recovery sequence:
-//   1. Clear X5 downed variables.
-//   2. setUnconscious false.
-//   3. Re-enable AI.
-//   4. Force AUTO.
-//   5. switchMove to normal standing animation.
-//   6. Give the engine a short moment to settle.
-//   7. Force the standing animation again.
-//   8. Final setUnconscious false + formation recovery.
-//
-// Audio system is intentionally preserved.
-// ============================================================
 
 X5_fnc_clearDowned = {
     params ["_unit"];
     if (isNull _unit || {!alive _unit}) exitWith {};
-    // Spawn a small first-aid trace on the server once the revive completes.
-    [_unit] call X5_fnc_spawnReviveDebris;
-
     if (!local _unit) exitWith { [_unit] remoteExecCall ["X5_fnc_clearDowned", _unit]; };
-
-    if (hasInterface && {_unit isEqualTo player}) then {
-        [_unit] call X5_fnc_removeDownedActions;
-    };
 
     _unit setVariable ["X5_downed", false, true];
     _unit setVariable ["X5_stabilized", false, true];
@@ -901,9 +663,11 @@ X5_fnc_clearDowned = {
     _unit setVariable ["X5_dragger", objNull, true];
     _unit setVariable ["X5_bleedoutEnd", -1, true];
     _unit setVariable ["X5_nextCryTime", -1, true];
+    if (hasInterface && {_unit isEqualTo player}) then {
+        [_unit] call X5_fnc_removeDownedActions;
+    };
     detach _unit;
 
-    // Force prone stance first so waking up doesn't snap upright like The Flash
     _unit setUnitPos "DOWN";
     _unit switchMove "AmovPpneMstpSrasWrflDnon";
     _unit setUnconscious false;
@@ -926,7 +690,6 @@ X5_fnc_clearDowned = {
         [_unit] call X5_fnc_playRevivedFeedback;
     };
 
-    // Smooth step-up: Prone -> Crouch -> Auto
     [_unit] spawn {
         params ["_u"];
         sleep 1.0;
@@ -1260,7 +1023,8 @@ X5_fnc_requestCallMedic = {
         ];
 
         _patient setVariable [
-            "X5_beingRevived",            true,
+            "X5_beingRevived",
+            true,
             true
         ];
 
@@ -1544,7 +1308,6 @@ X5_fnc_initDownedKeybinds = {
 
                     switch (_dikCode) do {
 
-                        // [J] -> Call Medic
                         case X5_CALL_MEDIC_DIK: {
 
                             if (X5_ALLOW_CALL_MEDIC) then {
@@ -1558,7 +1321,6 @@ X5_fnc_initDownedKeybinds = {
                             };
                         };
 
-                        // [R] -> Stop Bleeding
                         case 19: {
 
                             if (
@@ -1578,7 +1340,6 @@ X5_fnc_initDownedKeybinds = {
                             };
                         };
 
-                        // [Backspace] -> Give Up
                         case 14: {
 
                             if (X5_ALLOW_PLAYER_SUICIDE) then {
@@ -1920,18 +1681,10 @@ X5_fnc_aiReviveTask = {
     _reviver enableAI "MOVE";
     _reviver enableAI "PATH";
 
-    // Temporarily suppress combat target/FSM interference while
-    // the rescuer is moving to the downed patient.
-    _reviver disableAI "TARGET";
-    _reviver disableAI "AUTOTARGET";
-    _reviver disableAI "FSM";
-
     _reviver setUnitPos "AUTO";
     _reviver setBehaviour "AWARE";
     _reviver forceSpeed -1;
 
-    // Deploy smoke cover before advancing
-    // if far and carrying smoke.
     [_reviver, _patient]
         call X5_fnc_tryDeploySmokeCover;
 
@@ -1976,6 +1729,7 @@ X5_fnc_aiReviveTask = {
 
     private _startTime = time;
     private _reached = false;
+    private _aborted = false;
     private _closeDist = 2.3;
 
     while {
@@ -1993,8 +1747,59 @@ X5_fnc_aiReviveTask = {
         {
             time <
             (_startTime + X5_AI_RESCUE_TIMEOUT)
-        }
+        } &&
+        {!_aborted}
     } do {
+
+        if (X5_TACTICAL_RESCUE_ENABLE) then {
+
+            private _reviverThreat =
+                [_reviver] call X5_fnc_hasImmediateThreat;
+
+            private _patientThreat =
+                [_patient] call X5_fnc_hasImmediateThreat;
+
+            private _reviverThreatDist =
+                [_reviver] call X5_fnc_getNearestThreatDistance;
+
+            private _patientThreatDist =
+                [_patient] call X5_fnc_getNearestThreatDistance;
+
+            private _reviverDamage =
+                damage _reviver;
+
+            private _closeThreat =
+                (_reviverThreatDist < X5_TACTICAL_CLOSE_THREAT_RADIUS) ||
+                (_patientThreatDist < X5_TACTICAL_CLOSE_THREAT_RADIUS);
+
+            private _abortRescue =
+                (_reviverDamage >= X5_TACTICAL_CRITICAL_DAMAGE) ||
+                {
+                    (_reviverThreat || _patientThreat) &&
+                    (
+                        _closeThreat ||
+                        {_reviverDamage >= X5_TACTICAL_ABORT_DAMAGE}
+                    )
+                };
+
+            if (_abortRescue) then {
+                _aborted = true;
+
+                [
+                    format [
+                        "TACTICAL RESCUE ABORT: %1 -> %2 | DAMAGE=%3 | THREAT=%4/%5 | DIST=%6/%7",
+                        name _reviver,
+                        name _patient,
+                        _reviverDamage,
+                        _reviverThreat,
+                        _patientThreat,
+                        _reviverThreatDist,
+                        _patientThreatDist
+                    ]
+                ] call X5_fnc_debug;
+
+            };
+        };
 
         if (
             (_reviver distance _patient) <=
@@ -2017,7 +1822,12 @@ X5_fnc_aiReviveTask = {
                 false
             ];
 
-            _reviver doMove (getPosATL _patient);
+            _reviver doMove (
+                _patient getRelPos [
+                    1.3,
+                    90
+                ]
+            );
         };
 
         sleep 0.25;
@@ -2025,6 +1835,7 @@ X5_fnc_aiReviveTask = {
 
     if (
         _reached &&
+        {!_aborted} &&
         {
             (_patient getVariable [
                 "X5_reviver",
@@ -2051,11 +1862,6 @@ X5_fnc_aiReviveTask = {
 
         doStop _reviver;
 
-        _reviver disableAI "MOVE";
-        _reviver disableAI "PATH";
-        _reviver disableAI "TARGET";
-        _reviver disableAI "AUTOTARGET";
-
         _reviver setUnitPos "MIDDLE";
 
         _reviver setDir (
@@ -2064,18 +1870,20 @@ X5_fnc_aiReviveTask = {
 
         _reviver doWatch _patient;
 
-        sleep 0.35;
-
         private _reviveAnim =
             "AinvPknlMstpSlayWrflDnon_medicOther";
 
         _reviver playMoveNow _reviveAnim;
 
+        sleep 0.4;
+
+        _reviver disableAI "MOVE";
+        _reviver disableAI "PATH";
+        _reviver disableAI "TARGET";
+        _reviver disableAI "AUTOTARGET";
+
         private _endTime =
             time + X5_AI_REVIVE_TIME;
-
-        private _nextActionFallback =
-            time + 1.0;
 
         while {
             alive _reviver &&
@@ -2089,26 +1897,57 @@ X5_fnc_aiReviveTask = {
                     objNull
                 ]) isEqualTo _reviver
             } &&
-            {time < _endTime}
+            {time < _endTime} &&
+            {!_aborted}
         } do {
 
-            if (
-                (animationState _reviver) !=
-                _reviveAnim
-            ) then {
+            if (X5_TACTICAL_RESCUE_ENABLE) then {
 
-                if (time >= _nextActionFallback) then {
+                private _reviverThreat =
+                    [_reviver] call X5_fnc_hasImmediateThreat;
 
-                    _nextActionFallback =
-                        time + 4.0;
+                private _patientThreat =
+                    [_patient] call X5_fnc_hasImmediateThreat;
 
-                    _reviver playActionNow
-                        "MedicOther";
+                private _reviverThreatDist =
+                    [_reviver] call X5_fnc_getNearestThreatDistance;
 
-                } else {
+                private _patientThreatDist =
+                    [_patient] call X5_fnc_getNearestThreatDistance;
 
-                    _reviver playMove
-                        _reviveAnim;
+                private _reviverDamage =
+                    damage _reviver;
+
+                private _closeThreat =
+                    (_reviverThreatDist < X5_TACTICAL_CLOSE_THREAT_RADIUS) ||
+                    (_patientThreatDist < X5_TACTICAL_CLOSE_THREAT_RADIUS);
+
+                private _abortRescue =
+                    (_reviverDamage >= X5_TACTICAL_CRITICAL_DAMAGE) ||
+                    {
+                        (_reviverThreat || _patientThreat) &&
+                        (
+                            _closeThreat ||
+                            {_reviverDamage >= X5_TACTICAL_ABORT_DAMAGE}
+                        )
+                    };
+
+                if (_abortRescue) then {
+                    _aborted = true;
+
+                    [
+                        format [
+                            "TACTICAL REVIVE ABORT: %1 -> %2 | DAMAGE=%3 | THREAT=%4/%5 | DIST=%6/%7",
+                            name _reviver,
+                            name _patient,
+                            _reviverDamage,
+                            _reviverThreat,
+                            _patientThreat,
+                            _reviverThreatDist,
+                            _patientThreatDist
+                        ]
+                    ] call X5_fnc_debug;
+
                 };
             };
 
@@ -2116,6 +1955,7 @@ X5_fnc_aiReviveTask = {
         };
 
         if (
+            !_aborted &&
             alive _reviver &&
             {alive _patient} &&
             {!(_reviver getVariable ["X5_downed", false])} &&
@@ -2137,11 +1977,23 @@ X5_fnc_aiReviveTask = {
 
         [
             format [
-                "AI RESCUE STOPPED/TIMEOUT: %1 -> %2",
+                if (_aborted) then {
+                    "AI RESCUE ABORTED: %1 -> %2"
+                } else {
+                    "AI RESCUE STOPPED/TIMEOUT: %1 -> %2"
+                },
                 _reviver,
                 _patient
             ]
         ] call X5_fnc_debug;
+    };
+
+    if (_aborted && alive _patient) then {
+        _patient setVariable [
+            "X5_rescueCooldownUntil",
+            time + X5_TACTICAL_RESCUE_COOLDOWN,
+            false
+        ];
     };
 
     if (
@@ -2181,7 +2033,6 @@ X5_fnc_aiReviveTask = {
         _reviver enableAI "ANIM";
         _reviver enableAI "TARGET";
         _reviver enableAI "AUTOTARGET";
-        _reviver enableAI "FSM";
         _reviver enableAI "RADIOPROTOCOL";
 
         _reviver setUnitPos _oldUnitPos;
@@ -2260,16 +2111,6 @@ X5_fnc_fullHeal = {
                 0
             ];
         } forEach (_hp select 0);
-    };
-
-    // Spawn a small first-aid trace once the wounded unit is fully healed.
-    if (isServer) then {
-        [_unit] call X5_fnc_spawnReviveDebris;
-    } else {
-        [_unit] remoteExecCall [
-            "X5_fnc_spawnReviveDebris",
-            2
-        ];
     };
 
     _unit setVariable [
@@ -2459,7 +2300,8 @@ X5_fnc_requestPlayerRevive = {
     ) exitWith {};
 
     if (
-        !(_target getVariable [            "X5_downed",
+        !(_target getVariable [
+            "X5_downed",
             false
         ])
     ) exitWith {};
@@ -2614,7 +2456,6 @@ X5_fnc_clientStartRevive = {
             sleep 0.25;
         };
 
-        // Wait until the caller finishes the medic animation cycle naturally
         private _animTimeout = time + 2.5;
         waitUntil {
             sleep 0.1;
@@ -2862,37 +2703,22 @@ X5_fnc_stopDraggingLocal = {
 
 // ============================================================
 // CLIENT ACTIONS
-// ============================================================
 // PROXIMITY ON PLAYER FOR STANDING RESCUE / DRAG
 // ============================================================
 
 X5_fnc_removePlayerActions = {
     params ["_unit"];
 
-    if (isNull _unit || {!local _unit}) exitWith {};
+    if (isNull _unit) exitWith {};
 
-    private _actionIds = actionIDs _unit;
-
+    private _ids = missionNamespace getVariable ["X5_playerSelfActionIds", []];
     {
-        private _params = _unit actionParams _x;
-        if ((count _params) > 0) then {
-            private _title = _params select 0;
-
-            if (
-                (_title find "[X5] Revive Downed Squadmate") >= 0 ||
-                (_title find "[X5] Drag Downed Squadmate") >= 0 ||
-                (_title find "[X5] Release Dragged Unit") >= 0
-            ) then {
-                _unit removeAction _x;
-            };
+        if (_x >= 0) then {
+            _unit removeAction _x;
         };
-    } forEach _actionIds;
+    } forEach _ids;
 
-    _unit setVariable [
-        "X5_selfActionsAdded",
-        nil,
-        false
-    ];
+    missionNamespace setVariable ["X5_playerSelfActionIds", []];
 };
 
 X5_fnc_addPlayerActions = {
@@ -2901,408 +2727,149 @@ X5_fnc_addPlayerActions = {
     if (
         !hasInterface ||
         {isNull _unit} ||
-        {_unit != player} ||
-        {!local _unit}
+        {_unit != player}
     ) exitWith {};
 
-    // Normally keep the existing actions. Only rebuild when the action
-    // count is wrong, which also cleans duplicates left by an older
-    // registration or duplicate script load.
-    private _x5ActionCount = 0;
+    private _existing = missionNamespace getVariable ["X5_playerSelfActionIds", []];
+    if ((count _existing) > 0 && {_unit getVariable ["X5_selfActionsAdded", false]}) exitWith {};
 
-    {
-        private _params = _unit actionParams _x;
-
-        if ((count _params) > 0) then {
-            private _title = _params select 0;
-
-            if (
-                (_title find "[X5] Revive Downed Squadmate") >= 0 ||
-                (_title find "[X5] Drag Downed Squadmate") >= 0 ||
-                (_title find "[X5] Release Dragged Unit") >= 0
-            ) then {
-                _x5ActionCount = _x5ActionCount + 1;
-            };
-        };
-    } forEach (actionIDs _unit);
-
-    if (_x5ActionCount == 3) exitWith {};
-
-    // Anything other than the expected three X5 player actions is stale
-    // or incomplete. Remove only our own actions, then rebuild once.
     [_unit] call X5_fnc_removePlayerActions;
+    _unit setVariable [
+        "X5_selfActionsAdded",
+        true,
+        false
+    ];
 
-    if (
-        isNil {
-            _unit getVariable
-                "X5_selfActionsAdded"
-        }
-    ) then {
+    private _ids = [];
 
-        _unit setVariable [
-            "X5_selfActionsAdded",
-            true,
-            false
-        ];
+    // ====================================================
+    // 1. REVIVE NEAREST DOWNED SQUADMATE
+    // ====================================================
 
-        // ====================================================
-        // 1. REVIVE NEAREST DOWNED SQUADMATE
-        // ====================================================
+    private _idRev = _unit addAction [
+        "<t color='#4CFF4C'>[X5] Revive Downed Squadmate</t>",
 
-        _unit addAction [
-            "<t color='#4CFF4C'>[X5] Revive Downed Squadmate</t>",
+        {
+            params ["", "_caller"];
 
-            {
-                params ["", "_caller"];
-
-                private _nearest =
-                    [
-                        _caller,
-                        X5_REVIVE_DISTANCE
-                    ] call X5_fnc_findNearestDowned;
-
-                if (!isNull _nearest) then {
-
-                    [
-                        _nearest,
-                        _caller
-                    ] call X5_fnc_clientStartRevive;
-                };
-            },
-
-            nil,
-            9,
-            true,
-            true,
-            "",
-
-            "X5_ENABLE_PLAYER_REVIVE && {alive _this} && {!(_this getVariable [""X5_downed"", false])} && {!(_this getVariable [""X5_isDragging"", false])} && {!(_this getVariable [""X5_busyReviving"", false])} && {!isNull ([_this, X5_REVIVE_DISTANCE] call X5_fnc_findNearestDowned)}"
-        ];
-
-        // ====================================================
-        // 2. DRAG NEAREST DOWNED SQUADMATE
-        // ====================================================
-
-        _unit addAction [
-            "<t color='#FFD24C'>[X5] Drag Downed Squadmate</t>",
-
-            {
-                params ["", "_caller"];
-
-                private _nearest =
-                    [
-                        _caller,
-                        X5_DRAG_DISTANCE
-                    ] call X5_fnc_findNearestDowned;
-
-                if (!isNull _nearest) then {
-
-                    [
-                        _nearest,
-                        _caller
-                    ] remoteExecCall [
-                        "X5_fnc_requestStartDrag",
-                        2
-                    ];
-                };
-            },
-
-            nil,
-            8,
-            true,
-            true,
-            "",
-
-            "X5_ENABLE_DRAG && {alive _this} && {!(_this getVariable [""X5_downed"", false])} && {!(_this getVariable [""X5_isDragging"", false])} && {!(_this getVariable [""X5_busyReviving"", false])} && {!isNull ([_this, X5_DRAG_DISTANCE] call X5_fnc_findNearestDowned)}"
-        ];
-
-        // ====================================================
-        // 3. RELEASE DRAGGED UNIT
-        // ====================================================
-
-        _unit addAction [
-            "<t color='#FF6B6B'>[X5] Release Dragged Unit</t>",
-
-            {
-                params ["", "_caller"];
-
-                if (
-                    !alive _caller ||
-                    {!(_caller getVariable [
-                        "X5_isDragging",
-                        false
-                    ])}
-                ) exitWith {};
-
-                private _dragged =
-                    _caller getVariable [
-                        "X5_dragTarget",
-                        objNull
-                    ];
-
-                if (isNull _dragged) exitWith {};
-
+            private _nearest =
                 [
                     _caller,
-                    _dragged
+                    X5_REVIVE_DISTANCE
+                ] call X5_fnc_findNearestDowned;
+
+            if (!isNull _nearest) then {
+
+                [
+                    _nearest,
+                    _caller
+                ] call X5_fnc_clientStartRevive;
+            };
+        },
+
+        nil,
+        9,
+        true,
+        true,
+        "",
+
+        "X5_ENABLE_PLAYER_REVIVE && {alive _this} && {!(_this getVariable [""X5_downed"", false])} && {!(_this getVariable [""X5_isDragging"", false])} && {!(_this getVariable [""X5_busyReviving"", false])} && {!isNull ([_this, X5_REVIVE_DISTANCE] call X5_fnc_findNearestDowned)}"
+    ];
+    _ids pushBack _idRev;
+
+    // ====================================================
+    // 2. DRAG NEAREST DOWNED SQUADMATE
+    // ====================================================
+
+    private _idDrag = _unit addAction [
+        "<t color='#FFD24C'>[X5] Drag Downed Squadmate</t>",
+
+        {
+            params ["", "_caller"];
+
+            private _nearest =
+                [
+                    _caller,
+                    X5_DRAG_DISTANCE
+                ] call X5_fnc_findNearestDowned;
+
+            if (!isNull _nearest) then {
+
+                [
+                    _nearest,
+                    _caller
                 ] remoteExecCall [
-                    "X5_fnc_requestStopDrag",
+                    "X5_fnc_requestStartDrag",
                     2
                 ];
-            },
+            };
+        },
 
-            nil,
-            8,
-            true,
-            true,
-            "",
+        nil,
+        8,
+        true,
+        true,
+        "",
 
-            "alive _this && {_this getVariable [""X5_isDragging"", false]}"
-        ];
-    };
-};
+        "X5_ENABLE_DRAG && {alive _this} && {!(_this getVariable [""X5_downed"", false])} && {!(_this getVariable [""X5_isDragging"", false])} && {!(_this getVariable [""X5_busyReviving"", false])} && {!isNull ([_this, X5_DRAG_DISTANCE] call X5_fnc_findNearestDowned)}"
+    ];
+    _ids pushBack _idDrag;
 
-// ============================================================
+    // ====================================================
+    // 3. RELEASE DRAGGED UNIT
+    // ====================================================
 
-// ============================================================
-// DOWNED UNIT AWARENESS - 3D ICON + 2D MAP MARKER
-// ============================================================
+    private _idRel = _unit addAction [
+        "<t color='#FF6B6B'>[X5] Release Dragged Unit</t>",
 
-X5_fnc_initDowned3DIcons = {
-    if (!hasInterface) exitWith {};
-    if (!isNil "X5_downed3DEH") exitWith {};
-
-    X5_downed3DEH = addMissionEventHandler [
-        "Draw3D",
         {
+            params ["", "_caller"];
+
             if (
-                !X5_ENABLED ||
-                {!X5_ENABLE_3D_DOWNED_ICON} ||
-                {isNull player} ||
-                {!alive player}
+                !alive _caller ||
+                {!(_caller getVariable [
+                    "X5_isDragging",
+                    false
+                ])}
             ) exitWith {};
 
-            private _pSide = side group player;
-
-            private _nearUnits =
-                (player nearEntities [
-                    "CAManBase",
-                    X5_3D_ICON_MAX_DIST
-                ]) select {
-                    alive _x &&
-                    {_x != player} &&
-                    {(side group _x) isEqualTo _pSide} &&
-                    {_x getVariable ["X5_downed", false]}
-                };
-
-            {
-                private _u = _x;
-                private _dist = round (player distance _u);
-
-                private _pos =
-                    _u modelToWorldVisual
-                    (_u selectionPosition "spine3");
-
-                _pos set [
-                    2,
-                    (_pos select 2) + 0.65
+            private _dragged =
+                _caller getVariable [
+                    "X5_dragTarget",
+                    objNull
                 ];
 
-                private _isReviving =
-                    _u getVariable [
-                        "X5_beingRevived",
-                        false
-                    ];
+            if (isNull _dragged) exitWith {};
 
-                private _isStabilized =
-                    _u getVariable [
-                        "X5_stabilized",
-                        false
-                    ];
+            [
+                _caller,
+                _dragged
+            ] remoteExecCall [
+                "X5_fnc_requestStopDrag",
+                2
+            ];
+        },
 
-                // V6.2.7 - Downed icon stays red while the unit is down.
-                private _color =
-                    [1, 0.18, 0.18, 0.95];
+        nil,
+        8,
+        true,
+        true,
+        "",
 
-                private _icon =
-                    "\a3\ui_f\data\igui\cfg\revive\overlayicons\u100_ca.paa";
-
-                private _label =
-                    if (_dist <= X5_3D_LABEL_MAX_DIST) then {
-                        format [
-                            "%1 (%2m)",
-                            name _u,
-                            _dist
-                        ]
-                    } else {
-                        ""
-                    };
-
-                drawIcon3D [
-                    _icon,
-                    _color,
-                    _pos,
-                    0.95,
-                    0.95,
-                    0,
-                    _label,
-                    2,
-                    0.032,
-                    "PuristaMedium",
-                    "center",
-                    true
-                ];
-
-            } forEach _nearUnits;
-        }
+        "alive _this && {_this getVariable [""X5_isDragging"", false]}"
     ];
+    _ids pushBack _idRel;
+
+    missionNamespace setVariable ["X5_playerSelfActionIds", _ids];
 };
 
-X5_fnc_initDownedMapMarkers = {
-    if (!hasInterface) exitWith {};
-    if (!isNil "X5_downedMapLoopRunning") exitWith {};
-
-    X5_downedMapLoopRunning = true;
-
-    [] spawn {
-        private _activeMarkers = [];
-
-        while {X5_ENABLED} do {
-
-            private _keepMarkers = [];
-
-            if (
-                X5_ENABLE_2D_MAP_MARKER &&
-                {!isNull player} &&
-                {alive player}
-            ) then {
-
-                private _pSide = side group player;
-
-                private _downedUnits =
-                    (player nearEntities [
-                        "CAManBase",
-                        X5_MAP_MARKER_MAX_DIST
-                    ]) select {
-                        alive _x &&
-                        {_x != player} &&
-                        {(side group _x) isEqualTo _pSide} &&
-                        {_x getVariable ["X5_downed", false]}
-                    };
-
-                {
-                    private _u = _x;
-
-                    private _mName =
-                        format [
-                            "X5_downMarker_%1",
-                            netId _u
-                        ];
-
-                    private _pos = getPosATL _u;
-
-                    if ((markerType _mName) isEqualTo "") then {
-                        createMarkerLocal [
-                            _mName,
-                            _pos
-                        ];
-
-                        _mName setMarkerShapeLocal "ICON";
-                        _mName setMarkerTypeLocal "mil_warning";
-                        _mName setMarkerSizeLocal [
-                            0.85,
-                            0.85
-                        ];
-                    };
-
-                    _mName setMarkerPosLocal _pos;
-
-                    private _isReviving =
-                        _u getVariable [
-                            "X5_beingRevived",
-                            false
-                        ];
-
-                    private _isStabilized =
-                        _u getVariable [
-                            "X5_stabilized",
-                            false
-                        ];
-
-                    private _color = "ColorRed";
-                    private _tag = "";
-
-                    if (_isReviving) then {
-
-                        _color = "ColorGreen";
-
-                        private _rev =
-                            _u getVariable [
-                                "X5_reviver",
-                                objNull
-                            ];
-
-                        if (
-                            !isNull _rev &&
-                            {alive _rev}
-                        ) then {
-                            _tag = format [
-                                " [Medic: %1]",
-                                name _rev
-                            ];
-                        } else {
-                            _tag = " [Reviving]";
-                        };
-
-                    } else {
-
-                        if (_isStabilized) then {
-                            _color = "ColorYellow";
-                            _tag = " [Stabilized]";
-                        };
-                    };
-
-                    _mName setMarkerColorLocal _color;
-
-                    _mName setMarkerTextLocal
-                        format [
-                            "%1%2",
-                            name _u,
-                            _tag
-                        ];
-
-                    _keepMarkers pushBack _mName;
-
-                } forEach _downedUnits;
-            };
-
-            {
-                if (!(_x in _keepMarkers)) then {
-                    deleteMarkerLocal _x;
-                };
-            } forEach _activeMarkers;
-
-            _activeMarkers = _keepMarkers;
-
-            sleep 0.5;
-        };
-
-        {
-            deleteMarkerLocal _x;
-        } forEach _activeMarkers;
-
-        X5_downedMapLoopRunning = nil;
-    };
-};
-
+// ============================================================
 // CLIENT STARTUP / PLAYER LOCALITY
 // ============================================================
 
 if (hasInterface) then {
 
     call X5_fnc_initDownedKeybinds;
-    call X5_fnc_initDowned3DIcons;
-    call X5_fnc_initDownedMapMarkers;
 
     [] spawn {
 
@@ -3315,6 +2882,10 @@ if (hasInterface) then {
         while {X5_ENABLED} do {
 
             if (player != _lastPlayer) then {
+
+                if (!isNull _lastPlayer) then {
+                    [_lastPlayer] call X5_fnc_removePlayerActions;
+                };
 
                 _lastPlayer = player;
 
@@ -3329,7 +2900,7 @@ if (hasInterface) then {
 
                 player setVariable [
                     "X5_selfActionsAdded",
-                    nil,
+                    false,
                     false
                 ];
 
@@ -3362,6 +2933,7 @@ if (hasInterface) then {
             params ["_newUnit", "_oldUnit"];
 
             if (!isNull _oldUnit) then {
+                [_oldUnit] call X5_fnc_removePlayerActions;
                 [_oldUnit] call X5_fnc_resetVars;
             };
 
@@ -3375,7 +2947,7 @@ if (hasInterface) then {
 
             _newUnit setVariable [
                 "X5_selfActionsAdded",
-                nil,
+                false,
                 false
             ];
 
@@ -3439,8 +3011,6 @@ if (isServer) then {
                         ]}
                     ) then {
 
-                        // Bleedout
-                        // Skips stabilized units.
                         if (
                             !(_x getVariable [
                                 "X5_stabilized",
@@ -3464,7 +3034,6 @@ if (isServer) then {
                             };
                         };
 
-                        // AI downed cries
                         if (
                             X5_ENABLE_DOWNED_CRIES &&
                             {!isPlayer _x} &&
@@ -3571,6 +3140,10 @@ if (isServer) then {
                         {!(_x getVariable [
                             "X5_beingDragged",
                             false
+                        ])} &&
+                        {time >= (_x getVariable [
+                            "X5_rescueCooldownUntil",
+                            -1
                         ])}
                     };
 
@@ -3582,6 +3155,38 @@ if (isServer) then {
                         {!X5_ALLOW_AI_REVIVE_PLAYERS}
                     ) then {
                         continue;
+                    };
+
+                    if (X5_TACTICAL_RESCUE_ENABLE) then {
+
+                        private _patientThreat =
+                            [_patient] call X5_fnc_hasImmediateThreat;
+
+                        private _patientThreatDist =
+                            [_patient] call X5_fnc_getNearestThreatDistance;
+
+                        if (
+                            _patientThreat &&
+                            (_patientThreatDist < X5_TACTICAL_CLOSE_THREAT_RADIUS)
+                        ) then {
+
+                            _patient setVariable [
+                                "X5_rescueCooldownUntil",
+                                time + X5_TACTICAL_RESCUE_COOLDOWN,
+                                false
+                            ];
+
+                            [
+                                format [
+                                    "TACTICAL DISPATCH BLOCKED: %1 | THREAT=%2 | DIST=%3",
+                                    name _patient,
+                                    _patientThreat,
+                                    _patientThreatDist
+                                ]
+                            ] call X5_fnc_debug;
+
+                            continue;
+                        };
                     };
 
                     private _reviver =
@@ -3772,5 +3377,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.17 initialized."
+    "X5 AI Medic V6.2.18 initialized."
 ] call X5_fnc_debug;
