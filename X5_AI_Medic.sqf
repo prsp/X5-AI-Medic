@@ -66,6 +66,11 @@ X5_ALLOW_DRAG_AI = true;
 X5_ALLOW_DRAG_PLAYERS = true;
 X5_DRAG_DISTANCE = 3.5;
 
+// V6.2.4 TEST - Tactical Big Cover Layer
+X5_AI_DRAG_TO_COVER = true;
+X5_AI_COVER_SEARCH_RADIUS = 22;
+X5_AI_COVER_MAX_DIST = 26;
+
 // ============================================================
 // DEBUG / COMMON
 // ============================================================
@@ -1366,6 +1371,142 @@ X5_fnc_findAIReviver = {
 // AI REVIVE TASK
 // ============================================================
 
+X5_fnc_findBigCoverPos = {
+    params ["_patient", "_reviver"];
+    if (isNull _patient || {isNull _reviver}) exitWith {[]};
+
+    private _enemy = _reviver findNearestEnemy _patient;
+    if (isNull _enemy) then { _enemy = _patient findNearestEnemy _patient; };
+    if (isNull _enemy || {(_enemy distance _patient) > 260}) exitWith {[]};
+
+    private _enemyASL = (getPosASL _enemy) vectorAdd [0, 0, 1.5];
+    private _enemyFlat = [(_enemyASL select 0), (_enemyASL select 1), 0];
+    private _patientPos = getPosATL _patient;
+
+    private _candidates = nearestTerrainObjects [
+        _patientPos,
+        ["ROCK", "ROCKS", "WALL", "BUILDING", "HOUSE"],
+        X5_AI_COVER_SEARCH_RADIUS,
+        true
+    ];
+
+    private _bestStandPos = [];
+    private _bestObj = objNull;
+    private _bestScore = 999999;
+
+    {
+        private _obj = _x;
+        private _bbr = boundingBoxReal _obj;
+        private _minB = _bbr select 0;
+        private _maxB = _bbr select 1;
+
+        private _w = (_maxB select 0) - (_minB select 0);
+        private _l = (_maxB select 1) - (_minB select 1);
+        private _h = (_maxB select 2) - (_minB select 2);
+
+        if ((_h >= 1.15) && {((_w max _l) >= 1.4)}) then {
+            private _objASL = getPosASL _obj;
+            private _objFlat = [(_objASL select 0), (_objASL select 1), 0];
+            private _fromEnemy = _objFlat vectorDiff _enemyFlat;
+            private _len = vectorMagnitude _fromEnemy;
+
+            if (_len > 0.5) then {
+                private _dir = vectorNormalized _fromEnemy;
+
+                private _localOrigin = _obj worldToModel _objASL;
+                private _localDir = (_obj worldToModel (_objASL vectorAdd _dir)) vectorDiff _localOrigin;
+
+                private _halfThickXY =
+                    ((abs (_localDir select 0)) * (_w * 0.5)) +
+                    ((abs (_localDir select 1)) * (_l * 0.5));
+
+                private _offset = _halfThickXY + 1.35;
+
+                private _standFlat = _objFlat vectorAdd (_dir vectorMultiply _offset);
+                private _standZ = getTerrainHeightASL [(_standFlat select 0), (_standFlat select 1)];
+                private _standASL = [(_standFlat select 0), (_standFlat select 1), _standZ];
+                private _standATL = ASLToATL _standASL;
+
+                if (!surfaceIsWater _standATL && {(_reviver distance _standATL) <= X5_AI_COVER_MAX_DIST}) then {
+                    private _hits = lineIntersectsSurfaces [
+                        _enemyASL,
+                        _standASL vectorAdd [0, 0, 1.0],
+                        _enemy,
+                        objNull,
+                        true,
+                        4,
+                        "GEOM",
+                        "VIEW"
+                    ];
+
+                    private _hitTargetCover = (_hits findIf {
+                        private _hObj = _x select 2;
+                        private _pObj = _x select 3;
+                        (_hObj isEqualTo _obj) || {(_pObj isEqualTo _obj)}
+                    }) >= 0;
+
+                    if (_hitTargetCover) then {
+                        private _score = (_patient distance _standATL) + ((_reviver distance _standATL) * 0.4);
+                        if (_score < _bestScore) then {
+                            _bestScore = _score;
+                            _bestStandPos = _standATL;
+                            _bestObj = _obj;
+                        };
+                    };
+                };
+            };
+        };
+    } forEach _candidates;
+
+    if ((count _bestStandPos) == 0) exitWith {[]};
+    [_bestStandPos, _bestObj]
+};
+
+X5_fnc_dragPatientToPos = {
+    params ["_reviver", "_patient", "_targetPos"];
+    if (isNull _reviver || {isNull _patient} || {(count _targetPos) < 2}) exitWith {false};
+    if (!alive _reviver || {!alive _patient}) exitWith {false};
+
+    _patient disableCollisionWith _reviver;
+    _reviver disableCollisionWith _patient;
+
+    _patient setVariable ["X5_beingDragged", true, true];
+    _patient setVariable ["X5_dragger", _reviver, true];
+    _reviver setVariable ["X5_isDragging", true, true];
+    _reviver setVariable ["X5_dragTarget", _patient, true];
+
+    _patient attachTo [_reviver, [0, 1.1, 0.08]];
+    _patient setDir 180;
+    _reviver playMoveNow "AcinPknlMstpSrasWrflDnon";
+
+    private _timeout = time + 20;
+    private _arrived = false;
+
+    while {
+        alive _reviver &&
+        {alive _patient} &&
+        {_patient getVariable ["X5_downed", false]} &&
+        {!(_reviver getVariable ["X5_downed", false])} &&
+        {time < _timeout}
+    } do {
+        if ((_reviver distance _targetPos) <= 2.2) exitWith { _arrived = true; };
+        _reviver doMove _targetPos;
+        sleep 0.4;
+    };
+
+    detach _patient;
+    _patient setUnconscious true;
+    _patient setVariable ["X5_beingDragged", false, true];
+    _patient setVariable ["X5_dragger", objNull, true];
+    _reviver setVariable ["X5_isDragging", false, true];
+    _reviver setVariable ["X5_dragTarget", objNull, true];
+
+    _patient enableCollisionWith _reviver;
+    _reviver enableCollisionWith _patient;
+
+    _arrived
+};
+
 X5_fnc_aiReviveTask = {
     params ["_reviver", "_patient"];
 
@@ -1425,6 +1566,37 @@ X5_fnc_aiReviveTask = {
     // if far and carrying smoke.
     [_reviver, _patient]
         call X5_fnc_tryDeploySmokeCover;
+
+    private _plannedCoverPos = [];
+
+    if (X5_AI_DRAG_TO_COVER) then {
+        private _coverInfo =
+            [_patient, _reviver]
+            call X5_fnc_findBigCoverPos;
+
+        if ((count _coverInfo) > 0) then {
+            _plannedCoverPos = _coverInfo select 0;
+            private _coverObj = _coverInfo select 1;
+
+            [
+                format [
+                    "COVER FOUND (%1 -> %2): POS=%3 OBJ=%4",
+                    name _reviver,
+                    name _patient,
+                    _plannedCoverPos,
+                    _coverObj
+                ]
+            ] call X5_fnc_debug;
+        } else {
+            [
+                format [
+                    "NO BIG COVER (%1 -> %2)",
+                    name _reviver,
+                    name _patient
+                ]
+            ] call X5_fnc_debug;
+        };
+    };
 
     [
         format [
@@ -1497,6 +1669,22 @@ X5_fnc_aiReviveTask = {
             ]) isEqualTo _reviver
         }
     ) then {
+
+        if ((count _plannedCoverPos) > 0) then {
+            [
+                format [
+                    "DRAGGING TO COVER: %1 -> %2",
+                    name _reviver,
+                    name _patient
+                ]
+            ] call X5_fnc_debug;
+
+            [
+                _reviver,
+                _patient,
+                _plannedCoverPos
+            ] call X5_fnc_dragPatientToPos;
+        };
 
         doStop _reviver;
 
