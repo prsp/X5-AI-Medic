@@ -52,12 +52,6 @@ Then compile it from your mission's `init.sqf`:
 call compileFinal preprocessFileLineNumbers "X5_AI_Medic.sqf";
 ```
 
-If you keep the script inside a subfolder, adjust the path accordingly:
-
-```sqf
-call compileFinal preprocessFileLineNumbers "X5_AI_Medic\X5_AI_Medic.sqf";
-```
-
 ## Configuration
 
 The main configuration is at the top of `X5_AI_Medic.sqf`.
