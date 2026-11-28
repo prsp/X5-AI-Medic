@@ -2917,12 +2917,25 @@ if (hasInterface) then {
                             ""
                         };
 
+                    private _isReviving =
+                        _x getVariable ["X5_beingRevived", false];
+
+                    private _color =
+                        if (_isReviving) then {
+                            [0.3, 1.0, 0.3, 0.95]
+                        } else {
+                            [1.0, 0.25, 0.25, 0.95]
+                        };
+
+                    private _pulse =
+                        1.0 + (0.15 * sin (diag_tickTime * 8));
+
                     drawIcon3D [
-                        "\a3\ui_f\data\map\markers\military\warning_ca.paa",
-                        [1, 0.25, 0.25, 0.9],
+                        "\a3\ui_f\data\igui\cfg\revive\overlayicons\u100_ca.paa",
+                        _color,
                         _pos,
-                        0.85,
-                        0.85,
+                        _pulse,
+                        _pulse,
                         0,
                         _label,
                         1,
