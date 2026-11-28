@@ -4,7 +4,7 @@
     Single-file squad & nearby friendly rescue framework.
 
     Install in init.sqf:
-        call compileFinal preprocessFileLineNumbers "X5_AI_Medic_V5\X5_AI_Medic.sqf";
+        call compileFinal preprocessFileLineNumbers "X5_AI_Medic.sqf";
 */
 
 // ============================================================
