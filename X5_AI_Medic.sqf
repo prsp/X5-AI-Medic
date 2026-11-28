@@ -81,6 +81,13 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
+// V6.2.8 - Revive / Heal First Aid Debris
+X5_ENABLE_REVIVE_DEBRIS = true;
+X5_DROP_FIRST_AID_ON_REVIVE = true;
+X5_REVIVE_DEBRIS_ITEM = "FirstAidKit";
+X5_REVIVE_DEBRIS_LIFETIME = 90;
+X5_REVIVE_DEBRIS_RADIUS = 0.6;
+
 // ============================================================
 // DEBUG / COMMON
 // ============================================================
@@ -325,6 +332,49 @@ X5_fnc_playDownedCry = {
     ] call X5_fnc_debug;
 };
 
+X5_fnc_spawnReviveDebris = {
+    params ["_unit"];
+
+    if (!isServer || {!X5_ENABLE_REVIVE_DEBRIS}) exitWith {};
+    if (isNull _unit || {!alive _unit}) exitWith {};
+
+    private _basePos = getPosATL _unit;
+    private _dropPos = _basePos vectorAdd [
+        (-X5_REVIVE_DEBRIS_RADIUS) + (random (X5_REVIVE_DEBRIS_RADIUS * 2)),
+        (-X5_REVIVE_DEBRIS_RADIUS) + (random (X5_REVIVE_DEBRIS_RADIUS * 2)),
+        0.02
+    ];
+
+    if (surfaceIsWater _dropPos) exitWith {};
+
+    private _holder = createVehicle [
+        "GroundWeaponHolder",
+        _dropPos,
+        [],
+        0,
+        "CAN_COLLIDE"
+    ];
+
+    _holder setPosATL _dropPos;
+    _holder addItemCargoGlobal [
+        X5_REVIVE_DEBRIS_ITEM,
+        1
+    ];
+
+    [
+        _holder,
+        X5_REVIVE_DEBRIS_LIFETIME
+    ] spawn {
+        params ["_obj", "_ttl"];
+
+        sleep _ttl;
+
+        if (!isNull _obj) then {
+            deleteVehicle _obj;
+        };
+    };
+};
+
 X5_fnc_playRevivedFeedback = {
     params ["_unit"];
 
@@ -543,6 +593,9 @@ X5_fnc_setDowned = {
 X5_fnc_clearDowned = {
     params ["_unit"];
     if (isNull _unit || {!alive _unit}) exitWith {};
+    // Spawn a small first-aid trace on the server once the revive completes.
+    [_unit] call X5_fnc_spawnReviveDebris;
+
     if (!local _unit) exitWith { [_unit] remoteExecCall ["X5_fnc_clearDowned", _unit]; };
 
     _unit setVariable ["X5_downed", false, true];
@@ -1913,6 +1966,9 @@ X5_fnc_fullHeal = {
             ];
         } forEach (_hp select 0);
     };
+
+    // Spawn a small first-aid trace once the wounded unit is fully healed.
+    [_unit] call X5_fnc_spawnReviveDebris;
 
     _unit setVariable [
         "X5_beingHealed",
@@ -3357,5 +3413,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.7 initialized."
+    "X5 AI Medic V6.2.8 initialized."
 ] call X5_fnc_debug;
