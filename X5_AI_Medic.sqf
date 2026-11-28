@@ -1,5 +1,5 @@
 /*
-    X5 AI MEDIC V6.2.12
+    X5 AI MEDIC V6.2.13
     Standalone / Vanilla Arma 3
     Single-file squad & nearby friendly rescue framework.
 
@@ -81,13 +81,21 @@ X5_3D_LABEL_MAX_DIST = 50;
 X5_ENABLE_2D_MAP_MARKER = true;
 X5_MAP_MARKER_MAX_DIST = 600;
 
-// V6.2.12 - Restore SQF syntax and addon initialization
-X5_ENABLE_REVIVE_DEBRIS = true;
-X5_DROP_FIRST_AID_ON_REVIVE = true;
-X5_REVIVE_DEBRIS_ITEM = "FirstAidKit"; // Legacy compatibility; no inventory item is spawned.
-X5_REVIVE_DEBRIS_MODEL = "MedicalGarbage_01_1x1_v2_F";
-X5_REVIVE_DEBRIS_LIFETIME = 90;
-X5_REVIVE_DEBRIS_RADIUS = 0.6;
+// V6.2.13 - Configurable medical debris and randomized scatter
+X5_ENABLE_REVIVE_DEBRIS = true;          // Master switch for all revive/heal debris
+X5_ENABLE_BLOOD_DEBRIS = true;           // Blood splatter / blood pool
+X5_ENABLE_MEDICAL_GARBAGE = true;        // Medical garbage visual prop
+X5_DROP_FIRST_AID_ON_REVIVE = true;      // Legacy compatibility; no inventory item is spawned.
+X5_REVIVE_DEBRIS_ITEM = "FirstAidKit";   // Legacy compatibility; no inventory item is spawned.
+X5_REVIVE_DEBRIS_MODEL = "MedicalGarbage_01_1x1_v2_F"; // Legacy compatibility
+X5_REVIVE_DEBRIS_LIFETIME = 90;          // Seconds before automatic cleanup
+X5_REVIVE_DEBRIS_SCATTER_MIN = 0.25;     // Minimum scatter distance from casualty (m)
+X5_REVIVE_DEBRIS_SCATTER_MAX = 0.85;     // Maximum scatter distance from casualty (m)
+X5_REVIVE_GARBAGE_CLASSES = [
+    "MedicalGarbage_01_1x1_v1_F",
+    "MedicalGarbage_01_1x1_v2_F",
+    "MedicalGarbage_01_1x1_v3_F"
+];
 
 // ============================================================
 // DEBUG / COMMON
@@ -345,66 +353,110 @@ X5_fnc_spawnReviveDebris = {
 
     private _createdProps = [];
 
-    // 1. Fresh blood trace under the treated casualty.
-    // Decorative world object only; no inventory interaction.
-    private _bloodClass = selectRandom [
-        "BloodSplatter_01_Medium_New_F",
-        "BloodPool_01_Medium_New_F"
-    ];
+    // 1. Blood debris - independently configurable.
+    if (X5_ENABLE_BLOOD_DEBRIS) then {
 
-    private _blood = createVehicle [
-        _bloodClass,
-        _basePos,
-        [],
-        0,
-        "CAN_COLLIDE"
-    ];
+        private _bloodClass = selectRandom [
+            "BloodSplatter_01_Medium_New_F",
+            "BloodPool_01_Medium_New_F"
+        ];
 
-    if (!isNull _blood) then {
-        _blood setPosATL [
-            _basePos select 0,
-            _basePos select 1,
+        private _bloodAngle =
+            random 360;
+
+        private _bloodDist =
+            X5_REVIVE_DEBRIS_SCATTER_MIN +
+            (
+                random (
+                    X5_REVIVE_DEBRIS_SCATTER_MAX -
+                    X5_REVIVE_DEBRIS_SCATTER_MIN
+                )
+            );
+
+        private _bloodPos = [
+            (_basePos select 0) +
+                ((sin _bloodAngle) * _bloodDist),
+
+            (_basePos select 1) +
+                ((cos _bloodAngle) * _bloodDist),
+
             0.01
         ];
 
-        _blood setDir (random 360);
-        _blood enableSimulationGlobal false;
-
-        _createdProps pushBack _blood;
-    };
-
-    // 2. Medical garbage visual prop.
-    // MedicalGarbage is a decorative world object, not an inventory item.
-    // It provides a much clearer treatment aftermath than a flat FirstAidKit model.
-    private _garbageClass = "MedicalGarbage_01_1x1_v2_F";
-
-    private _garbPos = _basePos vectorAdd [
-        -0.45 + (random 0.9),
-        -0.45 + (random 0.9),
-        0.02
-    ];
-
-    private _garbage = createVehicle [
-        _garbageClass,
-        _garbPos,
-        [],
-        0,
-        "CAN_COLLIDE"
-    ];
-
-    if (!isNull _garbage) then {
-        _garbage setPosATL [
-            _garbPos select 0,
-            _garbPos select 1,
-            0.02
+        private _blood = createVehicle [
+            _bloodClass,
+            _bloodPos,
+            [],
+            0,
+            "CAN_COLLIDE"
         ];
 
-        _garbage setVectorUp (surfaceNormal _garbPos);
-        _garbage setDir (random 360);
-        _garbage enableSimulationGlobal false;
+        if (!isNull _blood) then {
+            _blood setPosATL _bloodPos;
+            _blood setDir (random 360);
+            _blood enableSimulationGlobal false;
 
-        _createdProps pushBack _garbage;
+            _createdProps pushBack _blood;
+        };
     };
+
+    // 2. Medical garbage - independently configurable.
+    // Decorative world object only; no inventory interaction.
+    if (X5_ENABLE_MEDICAL_GARBAGE) then {
+
+        private _garbageClass =
+            selectRandom X5_REVIVE_GARBAGE_CLASSES;
+
+        private _garbAngle =
+            random 360;
+
+        private _garbDist =
+            X5_REVIVE_DEBRIS_SCATTER_MIN +
+            (
+                random (
+                    X5_REVIVE_DEBRIS_SCATTER_MAX -
+                    X5_REVIVE_DEBRIS_SCATTER_MIN
+                )
+            );
+
+        private _gx =
+            (_basePos select 0) +
+            ((sin _garbAngle) * _garbDist);
+
+        private _gy =
+            (_basePos select 1) +
+            ((cos _garbAngle) * _garbDist);
+
+        private _gz =
+            (getTerrainHeightASL [_gx, _gy]) + 0.02;
+
+        private _garbage = createVehicle [
+            _garbageClass,
+            [_gx, _gy, _gz],
+            [],
+            0,
+            "CAN_COLLIDE"
+        ];
+
+        if (!isNull _garbage) then {
+            _garbage setPosASL [
+                _gx,
+                _gy,
+                _gz
+            ];
+
+            _garbage setVectorUp (
+                surfaceNormal [_gx, _gy]
+            );
+
+            _garbage setDir (random 360);
+            _garbage enableSimulationGlobal false;
+
+            _createdProps pushBack _garbage;
+        };
+    };
+
+    if ((count _createdProps) == 0) exitWith {};
 
     // Auto-cleanup so medical traces do not permanently accumulate.
     [
@@ -3468,5 +3520,5 @@ if (isServer) then {
 // ============================================================
 
 [
-    "X5 AI Medic V6.2.12 initialized."
+    "X5 AI Medic V6.2.13 initialized."
 ] call X5_fnc_debug;
