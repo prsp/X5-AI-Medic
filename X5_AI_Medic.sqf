@@ -1968,7 +1968,14 @@ X5_fnc_fullHeal = {
     };
 
     // Spawn a small first-aid trace once the wounded unit is fully healed.
-    [_unit] call X5_fnc_spawnReviveDebris;
+    if (isServer) then {
+        [_unit] call X5_fnc_spawnReviveDebris;
+    } else {
+        [_unit] remoteExecCall [
+            "X5_fnc_spawnReviveDebris",
+            2
+        ];
+    };
 
     _unit setVariable [
         "X5_beingHealed",
