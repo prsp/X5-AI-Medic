@@ -1,0 +1,10 @@
+name = "X5 AI Medic";
+picture = "";
+logoSmall = "";
+logo = "";
+logoOver = "";
+tooltip = "X5 AI Medic";
+tooltipOwned = "X5 AI Medic";
+overview = "Standalone vanilla Arma 3 AI rescue, revive and medical framework.";
+author = "X5 Industries";
+overviewPicture = "";
