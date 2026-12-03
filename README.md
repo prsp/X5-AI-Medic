@@ -1,8 +1,8 @@
 # X5 AI Medic
 
-**X5 AI Medic V6.2.1** is a standalone, single-file medical and rescue framework for **Vanilla Arma 3**.
+**X5 AI Medic V6.2.18** is a standalone, single-file medical and rescue framework for **Vanilla Arma 3**.
 
-It is designed for squad-based gameplay and supports AI rescuing wounded friendly units, player/AI revive, stabilization, medical item requirements, tactical smoke cover, wounded-unit healing, dragging, downed voice feedback, and revive feedback audio.
+It is designed for squad-based gameplay and provides AI and player medical rescue, downed-state management, stabilization, revive, wounded-unit healing, tactical smoke support, tactical rescue behavior, dragging, downed voice feedback, and revive recovery.
 
 ## Features
 
@@ -11,7 +11,7 @@ It is designed for squad-based gameplay and supports AI rescuing wounded friendl
 - Players can revive downed AI
 - AI can rescue downed squad members
 - Stabilization before revive
-- Bleedout timer
+- Configurable bleedout timer
 - Configurable revive and stabilization times
 - Configurable medical item requirements
 - First Aid Kit consumption support
@@ -19,7 +19,9 @@ It is designed for squad-based gameplay and supports AI rescuing wounded friendl
 - Medic-only or non-medic fallback behavior
 - AI tactical smoke cover before rescue
 - AI healing for wounded players and AI
-- Dragging downed AI and players
+- Tactical rescue threat detection
+- Tactical rescue cooldown and abort conditions
+- Dragging downed AI and players by players
 - Player self-stabilization
 - Player suicide option while downed
 - Call Medic system with radius and cooldown
@@ -29,6 +31,9 @@ It is designed for squad-based gameplay and supports AI rescuing wounded friendl
 - Debug logging
 - Vanilla Arma 3 compatible
 - Single SQF file
+- No additional mods required
+
+> **Important:** AI dragging is currently disabled. Players can still drag downed AI and players when the corresponding drag options are enabled.
 
 ## Requirements
 
@@ -104,8 +109,11 @@ X5_ALLOW_PLAYER_SUICIDE = true;
 
 ```sqf
 X5_ALLOW_CALL_MEDIC = true;
+X5_ENABLE_DOWNED_SCROLL_MENU = true;
 X5_CALL_MEDIC_RADIUS = 150;
 X5_CALL_MEDIC_COOLDOWN = 15;
+X5_CALL_MEDIC_DIK = 36;        // [J]
+X5_CALL_MEDIC_KEY_LABEL = "J";
 ```
 
 ### Downed voice feedback
@@ -147,9 +155,39 @@ X5_AI_HEAL_ONLY_MEDICS = false;
 ```sqf
 X5_ENABLE_DRAG = true;
 X5_ENABLE_PLAYER_REVIVE = true;
-X5_ALLOW_DRAG_AI = true;
+X5_ALLOW_DRAG_AI = false;
 X5_ALLOW_DRAG_PLAYERS = true;
 X5_DRAG_DISTANCE = 3.5;
+```
+
+**Current drag behavior:**
+
+- Player → drag downed AI: **Enabled**
+- Player → drag downed player: **Enabled**
+- AI → drag downed AI: **Disabled**
+- AI → drag downed player: **Disabled**
+
+AI can still rescue, stabilize, revive, heal, and use tactical smoke support without dragging the casualty.
+
+### Tactical AI Rescue
+
+```sqf
+X5_TACTICAL_RESCUE_ENABLE = true;
+X5_TACTICAL_THREAT_RADIUS = 35;
+X5_TACTICAL_CLOSE_THREAT_RADIUS = 18;
+X5_TACTICAL_ABORT_DAMAGE = 0.35;
+X5_TACTICAL_CRITICAL_DAMAGE = 0.55;
+X5_TACTICAL_RESCUE_COOLDOWN = 5;
+```
+
+Tactical rescue allows the AI rescue system to evaluate nearby threats and manage rescue behavior according to the current battlefield situation.
+
+### 3D Downed Marker
+
+```sqf
+X5_ENABLE_3D_DOWNED_ICON = true;
+X5_3D_ICON_MAX_DIST = 150;
+X5_3D_LABEL_MAX_DIST = 50;
 ```
 
 ## Medical Flow
@@ -170,7 +208,7 @@ Revive recovery
 Unit returns to normal AI control
 ```
 
-The framework also supports dragging a downed unit to a safer location before treatment.
+A player can also drag a downed casualty to a safer location before treatment.
 
 ## AI Revive Recovery
 
@@ -179,15 +217,13 @@ X5 AI Medic includes an additional recovery layer for an Arma 3 edge case where 
 After revive, the framework:
 
 - Clears the downed state
-- Clears revive / drag variables
+- Clears revive and drag variables
 - Re-enables AI movement and animation systems
 - Restores normal unit position behavior
 - Forces a standing animation
 - Performs a delayed recovery check
 - Forces the standing state again when necessary
 - Returns the AI to squad formation
-
-This recovery logic is part of the V6.2.1 release.
 
 ## Debugging
 
@@ -218,13 +254,19 @@ This keeps installation simple and makes the framework easy to move between miss
 
 ## Version
 
-**Current version: V6.2.1**
+**Current version: V6.2.18**
 
-### V6.2.1
+### V6.2.18
 
-- Improved AI revive recovery
-- Added fallback recovery for AI that remain stuck in a downed/unconscious animation after revive
-- Preserved the existing downed and revive audio system
+- Added tactical AI rescue behavior
+- Added threat-aware rescue checks
+- Added tactical rescue cooldown handling
+- Added tactical rescue damage/critical-damage handling
+- Added 3D downed marker support
+- Disabled AI dragging
+- Preserved player dragging for downed AI and players
+- Continued AI revive, stabilization, healing, and smoke-support functionality
+- Improved AI recovery handling after revive
 
 ## Credits
 
