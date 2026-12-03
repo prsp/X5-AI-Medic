@@ -78,7 +78,7 @@ X5_ALLOW_DRAG_PLAYERS = true;
 X5_DRAG_DISTANCE = 3.5;
 
 // V6.2.4 TEST - Tactical Big Cover Layer
-X5_AI_DRAG_TO_COVER = true;
+X5_AI_DRAG_TO_COVER = false;
 X5_AI_COVER_SEARCH_RADIUS = 22;
 X5_AI_COVER_MAX_DIST = 26;
 
@@ -1852,7 +1852,10 @@ X5_fnc_aiReviveTask = {
         }
     ) then {
 
-        if ((count _plannedCoverPos) > 0) then {
+        // AI dragging is intentionally disabled.
+        // AI may rescue, stabilize, revive, heal, and use smoke,
+        // but must never attach and drag the casualty.
+        if (false && X5_AI_DRAG_TO_COVER && {(count _plannedCoverPos) > 0}) then {
             [
                 format [
                     "DRAGGING TO COVER: %1 -> %2",
